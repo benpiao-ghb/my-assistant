@@ -273,8 +273,10 @@
 const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
+const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
-  get url() { return (localStorage.getItem("apiUrl") || "").replace(/\/+$/, ""); },
+  // 默认就是 Ben 的后台地址；设置里改了就用改过的
+  get url() { return (localStorage.getItem("apiUrl") || DEFAULT_API_URL).replace(/\/+$/, ""); },
   get pwd() { return localStorage.getItem("pwd") || ""; },
 };
 
@@ -356,9 +358,11 @@ async function playVoice(text) {
       if (!res.ok) throw new Error("tts " + res.status);
       const buf = await res.arrayBuffer();
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") await audioCtx.resume();
+      if (audioCtx.state !== "running") await withTimeout(audioCtx.resume(), 1500);
+      if (audioCtx.state !== "running") throw new Error("audio not running");
       const audio = await audioCtx.decodeAudioData(buf);
       return await new Promise((resolve) => {
+        setTimeout(resolve, audio.duration * 1000 + 3000); // 保险：万一播放结束的通知没来
         const src = audioCtx.createBufferSource();
         src.buffer = audio; src.connect(audioCtx.destination);
         src.onended = () => { if (currentSource === src) currentSource = null; mug.classList.remove("talking"); resolve(); };
@@ -370,6 +374,7 @@ async function playVoice(text) {
   }
   return deviceSpeak(text);
 }
+function withTimeout(p, ms) { return Promise.race([p, new Promise((r) => setTimeout(r, ms))]); }
 function pickVoice() {
   const vs = speechSynthesis.getVoices();
   return vs.find((v) => /zh[-_]CN/i.test(v.lang)) || vs.find((v) => /^zh/i.test(v.lang)) || null;
@@ -611,13 +616,15 @@ function stopPlayback() {
 }
 
 // 每说完一轮：把文字显示出来，并存到后台（用来整理记忆）
-function flushLiveTurn() {
+function flushLiveTurn(final = false) {
   const user = live.userText.trim(), bot = live.botText.trim();
   live.userText = ""; live.botText = ""; $("#input").value = "";
   const turns = [];
   if (user) { bubble("user", user); turns.push({ role: "user", text: user }); }
   if (bot) { bubble("assistant", bot); turns.push({ role: "assistant", text: bot }); }
-  if (turns.length) api("/api/live-save", { method: "POST", body: JSON.stringify({ turns }) }).catch((e) => console.log("save failed", e));
+  // final：电话挂了，让后台把整通电话一次整理成记忆
+  if (turns.length || final)
+    api("/api/live-save", { method: "POST", keepalive: true, body: JSON.stringify({ turns, final }) }).catch((e) => console.log("save failed", e));
 }
 
 async function reconnectLive() {
@@ -634,7 +641,7 @@ async function reconnectLive() {
 
 function endLive(silent) {
   if (!live.on && !live.ws) return;
-  if (!silent) flushLiveTurn();
+  if (live.everReady) flushLiveTurn(true);
   live.on = false;
   const ws = live.ws; live.ws = null;
   try { ws && ws.close(); } catch {}
@@ -646,6 +653,9 @@ function endLive(silent) {
   $("#input").readOnly = false; $("#input").placeholder = "随便说点什么…"; $("#input").value = "";
   setMood("calm");
 }
+
+// 直接关掉页面或切走时，也当成挂电话
+window.addEventListener("pagehide", () => { if (live.on) endLive(true); });
 
 // ---------- 切换页面 ----------
 function show(id) {
@@ -691,6 +701,7 @@ $("#composer").addEventListener("submit", (ev) => {
   const text = $("#input").value.trim();
   if (!text) return;
   $("#input").value = ""; autosize();
+  if (speakOn) unlockAudio(); // 在点击里唤醒声音，iPhone 才肯播放
   sendMessage(text, speakOn);
 });
 async function sendMessage(text, withVoice) {
@@ -706,7 +717,8 @@ async function sendMessage(text, withVoice) {
     wait.remove();
     setThinking(false); setMood(mood); pop();
     bubble("assistant", reply);
-    if (withVoice) { setCallStatus("在说…"); await playVoice(reply); }
+    if (withVoice && call.on) { setCallStatus("在说…"); await playVoice(reply); }
+    else if (withVoice) playVoice(reply); // 打字聊天：边读边可以继续打字，不用等它读完
     else talkFor(Math.min(2500, 500 + reply.length * 30));
   } catch (e) {
     wait.remove(); setThinking(false); setMood("q"); bubble("error", e.message);
