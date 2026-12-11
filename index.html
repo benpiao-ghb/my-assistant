@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="小助">
+<meta name="theme-color" content="#FFF6DA">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>小助</title>
+<style>
+  :root {
+    --cream: #FFF6DA; --paper: #FFFBF4; --ink: #3A2618; --muted: #7A6A5C;
+    --line: #E6DCC8; --yellow: #F2C94C; --blue: #9DB4D0; --blue-ink: #1F2D3D;
+    --danger: #B3362E;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; max-width: 760px; margin: 0 auto; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* ---------- 顶部：咖啡杯 ---------- */
+  header { display: flex; align-items: center; gap: 10px; background: var(--cream);
+    padding: max(8px, env(safe-area-inset-top)) 12px 8px; border-bottom: 2px solid var(--ink); }
+  .who { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+  #mug { width: 62px; height: 88px; flex: none; overflow: visible; }
+  .name { font-family: Georgia, "Songti SC", serif; font-size: 21px; font-weight: 700; line-height: 1.15; }
+  #mood { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tools { display: flex; gap: 6px; flex: none; }
+  .pill { background: transparent; border: 2px solid var(--line); border-radius: 999px; padding: 5px 11px;
+    font-size: 14px; font-weight: 600; }
+  .pill.on { border-color: var(--ink); background: var(--yellow); }
+  #speakBtn { padding: 5px 9px; }
+
+  /* 杯子的动作 */
+  #mug .body { transform-box: view-box; transform-origin: 200px 310px; animation: breathe 4.2s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { transform: scale(1,1); } 50% { transform: scale(1.015,.985); } }
+  #mug.thinking .body { animation: wobble 1.1s ease-in-out infinite; }
+  @keyframes wobble { 0%,100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+  #mug.talking .body { animation: bounce .42s ease-in-out infinite; }
+  @keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px) scale(1.01,.99); } }
+  #mug.pop .body { animation: pop .6s ease-out 1; }
+  @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.08,.94) translateY(-6px); } 100% { transform: scale(1); } }
+
+  /* 眼睛眨眼 */
+  #mug .eye { transform-box: fill-box; transform-origin: center; animation: blink 4.6s infinite; }
+  @keyframes blink { 0%,92%,100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+
+  /* 嘴巴：按心情切换 */
+  #mug .mouth { display: none; }
+  #mug.m-calm .mouth.calm, #mug.m-zig .mouth.zig, #mug.m-q .mouth.q,
+  #mug.m-heart .mouth.heart, #mug.m-happy .mouth.happy { display: inline; }
+  #mug.talking .mouth { display: none !important; }
+  #mug.talking .mouth.talk { display: inline !important; transform-box: fill-box; transform-origin: center;
+    animation: talk .26s ease-in-out infinite alternate; }
+  @keyframes talk { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+  #mug .blush { opacity: 0; transition: opacity .4s; }
+  #mug.m-heart .blush, #mug.m-happy .blush { opacity: .55; }
+  #mug .brow { opacity: 0; transition: opacity .3s; }
+  #mug.m-zig .brow { opacity: 1; }
+
+  /* 蒸汽：按心情切换 */
+  #mug .steam { opacity: 0; transition: opacity .35s; }
+  #mug.m-calm .s-calm, #mug.m-zig .s-zig, #mug.m-q .s-q, #mug.m-heart .s-heart, #mug.m-happy .s-happy { opacity: 1; }
+  #mug.thinking .steam { opacity: 0; }
+  #mug.thinking .s-q { opacity: 1; }
+  #mug .steam > g { animation: rise 2.6s ease-in-out infinite; }
+  @keyframes rise { 0%,100% { translate: 0 0; } 50% { translate: 0 -6px; } }
+  @media (prefers-reduced-motion: reduce) {
+    #mug .body, #mug .eye, #mug .steam > g, #mug .mouth.talk { animation: none !important; }
+  }
+
+  /* ---------- 页面 ---------- */
+  main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .view { display: none; flex: 1; overflow-y: auto; padding: 14px 12px; }
+  .view.on { display: block; }
+  #chatView.on { display: flex; flex-direction: column; gap: 10px; }
+  .bubble { max-width: 84%; padding: 9px 14px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; }
+  .bubble.user { align-self: flex-end; background: var(--blue); color: var(--blue-ink); border-bottom-right-radius: 5px; }
+  .bubble.assistant { align-self: flex-start; background: #fff; border: 2px solid var(--ink); border-bottom-left-radius: 5px; }
+  .bubble.typing { color: var(--muted); border-style: dashed; }
+  .bubble.error { align-self: center; background: none; color: var(--danger); font-size: 14px; text-align: center; }
+  .empty { color: var(--muted); text-align: center; margin: auto; padding: 20px; }
+
+  form#composer { display: flex; gap: 8px; align-items: flex-end;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); }
+  #input { flex: 1; resize: none; border: 2px solid var(--ink); border-radius: 22px; padding: 9px 15px;
+    font: inherit; background: #fff; color: var(--ink); max-height: 140px; }
+  #sendBtn { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 2px solid var(--ink);
+    background: var(--yellow); display: grid; place-items: center; }
+  #sendBtn:disabled { opacity: .45; }
+  #callBtn { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 2px solid var(--ink);
+    background: #fff; font-size: 20px; display: grid; place-items: center; }
+  body.in-call #callBtn { background: var(--danger); color: #fff; border-color: var(--danger);
+    animation: ring 1.6s ease-out infinite; }
+  @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(179,54,46,.45); } 100% { box-shadow: 0 0 0 14px rgba(179,54,46,0); } }
+  body.in-call #sendBtn { display: none; }
+  body.in-call #input { background: var(--cream); }
+  #mug.listening .body { animation: lean 2.4s ease-in-out infinite; }
+  @keyframes lean { 0%,100% { transform: rotate(0); } 50% { transform: rotate(-4deg) translateX(-2px); } }
+
+  h2 { font-size: 15px; color: var(--muted); margin: 18px 0 8px; }
+  .note { color: var(--muted); font-size: 14px; }
+  .mem { background: #fff; border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px;
+    margin-bottom: 8px; display: flex; gap: 8px; align-items: flex-start; }
+  .mem p { margin: 0; flex: 1; }
+  .mem button { background: none; border: 0; color: var(--muted); font-size: 14px; padding: 2px 4px; }
+  .mem button.del { color: var(--danger); }
+  label { display: block; margin: 14px 0 6px; font-weight: 600; font-size: 15px; }
+  input[type=text], input[type=password], input[type=url], select { width: 100%; padding: 10px 12px;
+    border: 2px solid var(--line); border-radius: 10px; font: inherit; background: #fff; color: var(--ink); }
+  .row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .btn { border: 2px solid var(--ink); border-radius: 999px; padding: 8px 18px; font-weight: 700; background: var(--yellow); }
+  .btn.ghost { background: transparent; border-color: var(--line); font-weight: 600; }
+  .btn.small { padding: 5px 12px; font-size: 14px; }
+  #addMem { display: flex; gap: 6px; margin-top: 8px; }
+  #addMem select { width: auto; }
+  #status { margin-top: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="who">
+    <!-- 咖啡杯：沿用 Brewce 的杯子造型，加了眼睛和嘴巴做表情 -->
+    <svg id="mug" class="m-calm" viewBox="110 40 210 290" aria-hidden="true">
+      <g class="body">
+        <path d="M266,190 C314,186 314,262 266,258" fill="none" stroke="#3A2618" stroke-width="30" stroke-linecap="round"/>
+        <path d="M266,190 C314,186 314,262 266,258" fill="none" stroke="#F4EDE1" stroke-width="20" stroke-linecap="round"/>
+        <path d="M130,150 L130,288 Q130,310 152,310 L248,310 Q270,310 270,288 L270,150 A70,16 0 0,0 130,150 Z" fill="#F4EDE1" stroke="#3A2618" stroke-width="5" stroke-linejoin="round"/>
+        <ellipse cx="200" cy="150" rx="70" ry="16" fill="#F4EDE1" stroke="#3A2618" stroke-width="5"/>
+        <ellipse cx="200" cy="152" rx="58" ry="10.5" fill="#6B4A2E"/>
+        <path d="M143,136 L145,141 L152,148 L158,143 L166,134 Z" fill="#FFF6DA"/>
+        <path d="M145,141 L152,148 L158,143 L166,136.5" fill="none" stroke="#3A2618" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+        <!-- 脸 -->
+        <g class="brow" stroke="#3A2618" stroke-width="5" stroke-linecap="round">
+          <path d="M164,200 l18,7"/><path d="M236,200 l-18,7"/>
+        </g>
+        <ellipse class="eye" cx="176" cy="220" rx="7" ry="9" fill="#3A2618"/>
+        <ellipse class="eye" cx="224" cy="220" rx="7" ry="9" fill="#3A2618"/>
+        <ellipse class="blush" cx="160" cy="244" rx="10" ry="6" fill="#E8907A"/>
+        <ellipse class="blush" cx="240" cy="244" rx="10" ry="6" fill="#E8907A"/>
+        <g fill="none" stroke="#3A2618" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+          <path class="mouth calm" d="M188,248 q12,8 24,0"/>
+          <path class="mouth zig" d="M186,254 l7,-5 l7,5 l7,-5 l7,5"/>
+          <ellipse class="mouth q" cx="200" cy="252" rx="5" ry="6"/>
+          <path class="mouth heart" d="M186,246 q14,12 28,0"/>
+          <path class="mouth happy" d="M184,244 q16,20 32,0 z" fill="#6B4A2E"/>
+          <ellipse class="mouth talk" cx="200" cy="251" rx="10" ry="8" fill="#6B4A2E"/>
+        </g>
+      </g>
+      <!-- 蒸汽 -->
+      <g class="steam s-calm"><g fill="none" stroke="#3A2618" stroke-width="6" stroke-linecap="round"><path d="M178,128 c-12,-14 12,-24 0,-40 c-10,-13 8,-22 2,-32"/><path d="M204,126 c-12,-16 12,-26 0,-44 c-10,-14 8,-24 2,-36" opacity=".85"/><path d="M228,128 c-12,-14 12,-24 0,-40" opacity=".7"/></g></g>
+      <g class="steam s-zig"><g fill="none" stroke="#3A2618" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M176,130 l12,-14 l-12,-14 l12,-14 l-12,-14 l12,-14"/><path d="M204,130 l12,-16 l-12,-16 l12,-16 l-12,-16 l12,-16"/><path d="M232,130 l12,-14 l-12,-14 l12,-14"/></g></g>
+      <g class="steam s-q"><g fill="none" stroke="#3A2618" stroke-width="6" stroke-linecap="round"><path d="M186,72 c0,-22 36,-24 36,-2 c0,16 -20,16 -20,34 l0,8"/><circle cx="202" cy="128" r="2" stroke-width="10"/></g></g>
+      <g class="steam s-heart"><g stroke="#3A2618" stroke-width="6" stroke-linejoin="round"><path d="M204,128 C170,104 172,70 192,70 C200,70 204,78 204,84 C204,78 208,70 216,70 C236,70 238,104 204,128 Z" fill="#F2C94C"/></g></g>
+      <g class="steam s-happy"><g fill="#F2C94C" stroke="#3A2618" stroke-width="4" stroke-linejoin="round"><path d="M200,58 l7,18 l18,7 l-18,7 l-7,18 l-7,-18 l-18,-7 l18,-7 z"/><path d="M166,96 l4,10 l10,4 l-10,4 l-4,10 l-4,-10 l-10,-4 l10,-4 z"/><path d="M238,94 l4,10 l10,4 l-10,4 l-4,10 l-4,-10 l-10,-4 l10,-4 z"/></g></g>
+    </svg>
+    <div style="min-width:0">
+      <div class="name" id="title">小助</div>
+      <div id="mood">在呢</div>
+    </div>
+  </div>
+  <div class="tools">
+    <button class="pill" id="speakBtn" title="朗读回复" aria-label="朗读回复">🔇</button>
+    <button class="pill" id="navMem">记事本</button>
+    <button class="pill" id="navSet">设置</button>
+  </div>
+</header>
+
+<main>
+  <section id="chatView" class="view on"></section>
+
+  <section id="memView" class="view">
+    <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
+    <p class="note">这里是它记住的关于你的事。聊天后它会自动整理，你也可以手动改、删、加。</p>
+    <div id="memList"></div>
+    <h2>手动加一条</h2>
+    <div id="addMem">
+      <select id="newKind">
+        <option value="profile">档案</option>
+        <option value="fact" selected>近况</option>
+        <option value="followup">待跟进</option>
+      </select>
+      <input id="newContent" type="text" placeholder="比如：他每天 7 点出门上班">
+      <button class="btn small" id="addBtn">加</button>
+    </div>
+    <div class="row">
+      <button class="btn ghost small" id="exportBtn">导出全部记忆（JSON）</button>
+    </div>
+  </section>
+
+  <section id="setView" class="view">
+    <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
+    <label for="apiUrl">后台地址</label>
+    <input id="apiUrl" type="url" placeholder="https://my-assistant.你的名字.workers.dev">
+    <label for="pwd">私人密码</label>
+    <input id="pwd" type="password" placeholder="只有你知道的密码">
+    <div class="row"><button class="btn" id="saveBtn">保存并测试</button></div>
+    <div id="status" class="note"></div>
+    <p class="note" style="margin-top:24px">密码只存在这台设备的浏览器里。添加到主屏幕后，第一次打开需要再输一次。</p>
+    <label for="voiceSel">它的声音</label>
+    <div class="row" style="margin-top:0">
+      <select id="voiceSel" style="flex:1">
+        <option value="device">手机自带的声音（默认，不限次数）</option>
+        <option value="Puck">Puck · 轻快</option>
+        <option value="Leda">Leda · 年轻</option>
+        <option value="Zephyr">Zephyr · 明亮</option>
+        <option value="Fenrir">Fenrir · 兴奋</option>
+        <option value="Aoede">Aoede · 轻松</option>
+        <option value="Laomedeia">Laomedeia · 欢快</option>
+        <option value="Sadachbia">Sadachbia · 活泼</option>
+        <option value="Kore">Kore · 沉稳</option>
+        <option value="Sulafat">Sulafat · 温暖</option>
+      </select>
+      <button class="btn ghost small" id="tryVoice" type="button">试听</button>
+    </div>
+    <p class="note">Gemini 的声音更俏皮，但免费档每天只有 10 次；用完会自动换成手机自带的声音。右上角喇叭控制打字聊天时要不要读出来，通话时总是会读。</p>
+  </section>
+</main>
+
+<form id="composer">
+  <button id="callBtn" type="button" aria-label="语音通话" title="语音通话">📞</button>
+  <textarea id="input" rows="1" placeholder="随便说点什么…"></textarea>
+  <button id="sendBtn" type="submit" aria-label="发送">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 11.5 20 4l-6.5 17-2.6-7.1L3 11.5Z" fill="#3A2618"/></svg>
+  </button>
+</form>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
+const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
+const cfg = {
+  get url() { return (localStorage.getItem("apiUrl") || "").replace(/\/+$/, ""); },
+  get pwd() { return localStorage.getItem("pwd") || ""; },
+};
+
+async function api(path, opts = {}) {
+  if (!cfg.url || !cfg.pwd) throw new Error("先到「设置」填好后台地址和密码");
+  const res = await fetch(cfg.url + path, {
+    ...opts,
+    headers: { "content-type": "application/json", authorization: "Bearer " + cfg.pwd, ...(opts.headers || {}) },
+  });
+  if (path === "/api/export" && res.ok) return res;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "出错了（" + res.status + "）");
+  return data;
+}
+
+// ---------- 咖啡杯表情 ----------
+const mug = $("#mug");
+let currentMood = "calm";
+function setMood(mood) {
+  if (!MOOD_TEXT[mood]) mood = "calm";
+  currentMood = mood;
+  mug.classList.remove("m-calm", "m-zig", "m-q", "m-heart", "m-happy");
+  mug.classList.add("m-" + mood);
+  $("#mood").textContent = MOOD_TEXT[mood];
+}
+function setThinking(on) {
+  mug.classList.toggle("thinking", on);
+  $("#mood").textContent = on ? "想一想…" : MOOD_TEXT[currentMood];
+}
+function pop() { mug.classList.remove("pop"); void mug.getBoundingClientRect(); mug.classList.add("pop"); }
+let talkTimer;
+function talkFor(ms) {
+  mug.classList.add("talking"); clearTimeout(talkTimer);
+  talkTimer = setTimeout(() => mug.classList.remove("talking"), ms);
+}
+mug.addEventListener("click", pop);
+
+// ---------- 声音输出：Gemini 语音，失败时用设备自带的声音 ----------
+let speakOn = localStorage.getItem("speak") === "1";
+function renderSpeakBtn() { $("#speakBtn").textContent = speakOn ? "🔊" : "🔇"; $("#speakBtn").classList.toggle("on", speakOn); }
+renderSpeakBtn();
+$("#speakBtn").onclick = () => {
+  speakOn = !speakOn; localStorage.setItem("speak", speakOn ? "1" : "0"); renderSpeakBtn();
+  unlockAudio(); stopVoice();
+};
+
+let audioCtx = null, currentSource = null;
+// iPhone 要求“第一次出声”发生在点击里，这里在点击时先放一段静音，之后就能自动播放
+function unlockAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const b = audioCtx.createBuffer(1, 1, 22050), src = audioCtx.createBufferSource();
+    src.buffer = b; src.connect(audioCtx.destination); src.start(0);
+  } catch {}
+  if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); }
+}
+function stopVoice() {
+  try { currentSource && currentSource.stop(); } catch {}
+  currentSource = null;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  mug.classList.remove("talking");
+}
+const voiceName = () => localStorage.getItem("voice") || "device";
+
+// 读出一段话；返回的 Promise 在读完后结束
+async function playVoice(text) {
+  stopVoice();
+  if (voiceName() !== "device") {
+    try {
+      const res = await fetch(cfg.url + "/api/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + cfg.pwd },
+        body: JSON.stringify({ text, voice: voiceName() }),
+      });
+      if (!res.ok) throw new Error("tts " + res.status);
+      const buf = await res.arrayBuffer();
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      const audio = await audioCtx.decodeAudioData(buf);
+      return await new Promise((resolve) => {
+        const src = audioCtx.createBufferSource();
+        src.buffer = audio; src.connect(audioCtx.destination);
+        src.onended = () => { if (currentSource === src) currentSource = null; mug.classList.remove("talking"); resolve(); };
+        currentSource = src; mug.classList.add("talking"); src.start(0);
+      });
+    } catch (e) {
+      console.log("Gemini 语音失败，改用设备声音", e);
+    }
+  }
+  return deviceSpeak(text);
+}
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  return vs.find((v) => /zh[-_]CN/i.test(v.lang)) || vs.find((v) => /^zh/i.test(v.lang)) || null;
+}
+function deviceSpeak(text) {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window)) { talkFor(Math.min(3000, 600 + text.length * 40)); return resolve(); }
+    const u = new SpeechSynthesisUtterance(text.replace(/[*#_`>]/g, ""));
+    const v = pickVoice(); if (v) u.voice = v;
+    u.lang = (v && v.lang) || "zh-CN"; u.rate = 1.05;
+    let done = false; const end = () => { if (done) return; done = true; mug.classList.remove("talking"); resolve(); };
+    u.onstart = () => mug.classList.add("talking");
+    u.onend = u.onerror = end;
+    setTimeout(end, 15000 + text.length * 400); // 保险：万一 onend 没触发
+    speechSynthesis.speak(u);
+  });
+}
+
+// ---------- 语音通话：点一下开始，停顿后自动发送，读完继续听 ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const call = { on: false, rec: null, text: "", busy: false };
+$("#callBtn").onclick = () => {
+  if (live.on) return endLive();
+  if (call.on) return endCall();
+  startLive();
+};
+function setCallStatus(t) { if (call.on) $("#mood").textContent = t; }
+function startCall() { // 普通通话：手机识别成文字 → 文字聊天 → 朗读（Live 连不上时用）
+  if (!cfg.url || !cfg.pwd) { show("setView"); return; }
+  if (!SR) { alert("这个浏览器不支持语音识别。请用 iPhone 的 Safari 打开（或从主屏幕图标打开）。"); return; }
+  unlockAudio();
+  call.on = true; document.body.classList.add("in-call");
+  $("#input").readOnly = true; $("#input").placeholder = "在听，直接说吧…";
+  listen();
+}
+function endCall() {
+  call.on = false; call.busy = false;
+  const rec = call.rec; call.rec = null;
+  try { rec && rec.abort(); } catch {}
+  stopVoice();
+  document.body.classList.remove("in-call"); mug.classList.remove("listening");
+  $("#input").readOnly = false; $("#input").placeholder = "随便说点什么…"; $("#input").value = "";
+  $("#mood").textContent = MOOD_TEXT[currentMood];
+}
+function listen() {
+  if (!call.on || call.busy) return;
+  const rec = new SR();
+  rec.lang = "zh-CN"; rec.interimResults = true; rec.continuous = false; // 一句话说完（停顿）就自动结束
+  call.rec = rec; call.text = "";
+  rec.onresult = (e) => {
+    let t = "";
+    for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+    call.text = t; $("#input").value = t;
+  };
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      endCall(); bubble("error", "没有麦克风或语音识别的权限。到 iPhone 设置 → Safari → 麦克风，改成“允许”。");
+    }
+  };
+  rec.onend = () => {
+    if (call.rec !== rec) return;
+    call.rec = null; mug.classList.remove("listening");
+    if (!call.on) return;
+    const text = call.text.trim();
+    if (!text) { setTimeout(listen, 200); return; } // 没听到声音，接着听
+    call.busy = true; $("#input").value = "";
+    sendMessage(text, true).finally(() => { call.busy = false; if (call.on) listen(); });
+  };
+  try { rec.start(); mug.classList.add("listening"); setCallStatus("在听…"); }
+  catch { setTimeout(listen, 500); }
+}
+
+// ---------- Live 实时语音通话（Gemini Live，免费不限次数） ----------
+const live = { on: false, ws: null, ctx: null, stream: null, node: null, handle: null, ready: false, everReady: false,
+  greeted: false, retries: 0, reconnecting: false, playHead: 0, sources: new Set(), userText: "", botText: "" };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const liveVoice = () => (voiceName() === "device" ? "Puck" : voiceName());
+
+async function startLive() {
+  if (!cfg.url || !cfg.pwd) { show("setView"); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
+    bubble("error", "这个浏览器不支持实时通话，改用普通通话。"); startCall(); return;
+  }
+  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "" });
+  document.body.classList.add("in-call");
+  $("#input").readOnly = true; $("#input").placeholder = "通话中，直接说吧…";
+  $("#mood").textContent = "接通中…";
+  try {
+    // 必须在点击里创建并启动声音，iPhone 才允许播放
+    live.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await live.ctx.resume();
+    live.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
+    const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
+    await live.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+    const src = live.ctx.createMediaStreamSource(live.stream);
+    live.node = new AudioWorkletNode(live.ctx, "cap");
+    const silent = live.ctx.createGain(); silent.gain.value = 0;
+    src.connect(live.node); live.node.connect(silent); silent.connect(live.ctx.destination);
+    let chunks = [], len = 0;
+    live.node.port.onmessage = (e) => {
+      chunks.push(e.data); len += e.data.length;
+      if (len < live.ctx.sampleRate * 0.1) return; // 每 0.1 秒发一次
+      const all = new Float32Array(len); let o = 0;
+      for (const c of chunks) { all.set(c, o); o += c.length; }
+      chunks = []; len = 0;
+      sendAudio(to16k(all, live.ctx.sampleRate));
+    };
+    await connectLive();
+  } catch (e) {
+    console.log("live start failed", e);
+    const msg = e && e.name === "NotAllowedError"
+      ? "没有麦克风权限。到 iPhone 设置 → Safari → 麦克风，改成“允许”。"
+      : "实时通话没接通（" + (e && e.message ? e.message : "未知原因") + "），先改用普通通话。";
+    endLive(true); bubble("error", msg);
+    if (!(e && e.name === "NotAllowedError")) startCall();
+  }
+}
+
+function to16k(f32, rate) {
+  const ratio = rate / 16000, n = Math.floor(f32.length / ratio), out = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = a; j < b && j < f32.length; j++) sum += f32[j];
+    const v = Math.max(-1, Math.min(1, sum / (b - a)));
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return out;
+}
+function toB64(view) {
+  const u = new Uint8Array(view.buffer, view.byteOffset, view.byteLength); let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function sendAudio(i16) {
+  if (live.ws && live.ws.readyState === 1 && live.ready)
+    live.ws.send(JSON.stringify({ realtimeInput: { audio: { data: toB64(i16), mimeType: "audio/pcm;rate=16000" } } }));
+}
+
+async function connectLive() {
+  const t = await api("/api/live-token", {
+    method: "POST",
+    body: JSON.stringify({ voice: liveVoice(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  });
+  if (!live.on) return;
+  const setup = t.setup;
+  if (live.handle) setup.sessionResumption = { handle: live.handle };
+  const ws = new WebSocket(t.wsUrl + "?access_token=" + encodeURIComponent(t.token));
+  live.ws = ws; live.ready = false;
+  ws.onopen = () => ws.send(JSON.stringify({ setup }));
+  ws.onmessage = async (ev) => {
+    if (live.ws !== ws) return;
+    let msg;
+    try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
+    onLiveMessage(ws, msg);
+  };
+  ws.onclose = (ev) => {
+    if (live.ws !== ws) return;
+    live.ready = false;
+    if (!live.on) return;
+    console.log("live closed", ev.code, ev.reason);
+    if (!live.everReady || ++live.retries > 3) {
+      endLive(true);
+      bubble("error", "实时通话断了（" + ev.code + (ev.reason ? " " + ev.reason : "") + "），先改用普通通话。");
+      startCall();
+      return;
+    }
+    reconnectLive();
+  };
+}
+
+function onLiveMessage(ws, msg) {
+  if (msg.setupComplete) {
+    live.ready = true; live.everReady = true; live.retries = 0;
+    $("#mood").textContent = "在听…"; setMood("happy"); pop();
+    if (!live.greeted) {
+      live.greeted = true;
+      ws.send(JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text: "（电话接通了）" }] }], turnComplete: true } }));
+    }
+  }
+  const up = msg.sessionResumptionUpdate;
+  if (up && up.resumable !== false && up.newHandle) live.handle = up.newHandle;
+  if (msg.goAway) reconnectLive(); // 这条连接快到 10 分钟了，提前续上
+  const sc = msg.serverContent;
+  if (!sc) return;
+  if (sc.interrupted) stopPlayback();
+  if (sc.inputTranscription && sc.inputTranscription.text) {
+    live.userText += sc.inputTranscription.text; $("#input").value = live.userText.slice(-120);
+  }
+  if (sc.outputTranscription && sc.outputTranscription.text) live.botText += sc.outputTranscription.text;
+  const parts = (sc.modelTurn && sc.modelTurn.parts) || [];
+  for (const p of parts) {
+    const d = p.inlineData || p.inline_data;
+    if (d && d.data) playPcm(d.data, d.mimeType || d.mime_type);
+  }
+  if (sc.turnComplete) flushLiveTurn();
+}
+
+function playPcm(b64, mime) {
+  const m = /rate=(\d+)/.exec(mime || ""), rate = m ? Number(m[1]) : 24000;
+  const bin = atob(b64), n = bin.length >> 1, f = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    f[i] = v / 0x8000;
+  }
+  const buf = live.ctx.createBuffer(1, n, rate);
+  buf.copyToChannel(f, 0);
+  const s = live.ctx.createBufferSource();
+  s.buffer = buf; s.connect(live.ctx.destination);
+  const at = Math.max(live.ctx.currentTime + 0.03, live.playHead);
+  s.start(at); live.playHead = at + buf.duration;
+  live.sources.add(s); mug.classList.add("talking"); $("#mood").textContent = "在说…";
+  s.onended = () => {
+    live.sources.delete(s);
+    if (!live.sources.size) { mug.classList.remove("talking"); if (live.on) $("#mood").textContent = "在听…"; }
+  };
+}
+function stopPlayback() {
+  for (const s of live.sources) { try { s.stop(); } catch {} }
+  live.sources.clear(); live.playHead = 0; mug.classList.remove("talking");
+}
+
+// 每说完一轮：把文字显示出来，并存到后台（用来整理记忆）
+function flushLiveTurn() {
+  const user = live.userText.trim(), bot = live.botText.trim();
+  live.userText = ""; live.botText = ""; $("#input").value = "";
+  const turns = [];
+  if (user) { bubble("user", user); turns.push({ role: "user", text: user }); }
+  if (bot) { bubble("assistant", bot); turns.push({ role: "assistant", text: bot }); }
+  if (turns.length) api("/api/live-save", { method: "POST", body: JSON.stringify({ turns }) }).catch((e) => console.log("save failed", e));
+}
+
+async function reconnectLive() {
+  if (!live.on || live.reconnecting) return;
+  live.reconnecting = true;
+  const old = live.ws; live.ws = null; live.ready = false;
+  try { old && old.close(); } catch {}
+  $("#mood").textContent = "续接中…";
+  for (let i = 0; i < 3 && live.on; i++) {
+    try { await connectLive(); break; } catch (e) { console.log("reconnect failed", e); await sleep(1000 * (i + 1)); }
+  }
+  live.reconnecting = false;
+}
+
+function endLive(silent) {
+  if (!live.on && !live.ws) return;
+  if (!silent) flushLiveTurn();
+  live.on = false;
+  const ws = live.ws; live.ws = null;
+  try { ws && ws.close(); } catch {}
+  stopPlayback();
+  try { live.stream && live.stream.getTracks().forEach((t) => t.stop()); } catch {}
+  try { live.ctx && live.ctx.close(); } catch {}
+  live.stream = null; live.ctx = null; live.node = null;
+  document.body.classList.remove("in-call");
+  $("#input").readOnly = false; $("#input").placeholder = "随便说点什么…"; $("#input").value = "";
+  setMood("calm");
+}
+
+// ---------- 切换页面 ----------
+function show(id) {
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === id));
+  $("#composer").style.display = id === "chatView" ? "flex" : "none";
+  $("#navMem").classList.toggle("on", id === "memView");
+  $("#navSet").classList.toggle("on", id === "setView");
+  if (id === "memView") loadMemories();
+}
+$("#navMem").onclick = () => show($("#memView").classList.contains("on") ? "chatView" : "memView");
+$("#navSet").onclick = () => show($("#setView").classList.contains("on") ? "chatView" : "setView");
+document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => show("chatView")));
+
+// ---------- 聊天 ----------
+const chat = $("#chatView");
+function bubble(role, text) {
+  const d = document.createElement("div");
+  d.className = "bubble " + role;
+  d.textContent = text;
+  chat.querySelector(".empty")?.remove();
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+function emptyNote(text) { chat.innerHTML = ""; const p = document.createElement("p"); p.className = "empty"; p.textContent = text; chat.appendChild(p); }
+async function loadHistory() {
+  if (!cfg.url || !cfg.pwd) { emptyNote("先到「设置」填好后台地址和密码"); return; }
+  chat.innerHTML = "";
+  try {
+    const { messages } = await api("/api/history");
+    if (!messages.length) emptyNote("打个招呼吧。跟它说说你是谁、在忙什么，它会慢慢记住你。");
+    messages.forEach((m) => bubble(m.role, m.content));
+  } catch (e) { bubble("error", e.message); }
+}
+$("#composer").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (call.on) return;
+  const text = $("#input").value.trim();
+  if (!text) return;
+  $("#input").value = ""; autosize();
+  sendMessage(text, speakOn);
+});
+async function sendMessage(text, withVoice) {
+  bubble("user", text);
+  const wait = bubble("assistant typing", "…");
+  $("#sendBtn").disabled = true;
+  setThinking(true); setCallStatus("想一想…");
+  try {
+    const { reply, mood } = await api("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    });
+    wait.remove();
+    setThinking(false); setMood(mood); pop();
+    bubble("assistant", reply);
+    if (withVoice) { setCallStatus("在说…"); await playVoice(reply); }
+    else talkFor(Math.min(2500, 500 + reply.length * 30));
+  } catch (e) {
+    wait.remove(); setThinking(false); setMood("q"); bubble("error", e.message);
+    if (call.on) await new Promise((r) => setTimeout(r, 1500));
+  }
+  $("#sendBtn").disabled = false;
+}
+const input = $("#input");
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; }
+input.addEventListener("input", autosize);
+input.addEventListener("keydown", (e) => {
+  // 电脑上：回车发送，Shift+回车换行。手机上回车照常换行。
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) {
+    e.preventDefault(); $("#composer").requestSubmit();
+  }
+});
+
+// ---------- 记事本 ----------
+async function loadMemories() {
+  const box = $("#memList");
+  box.innerHTML = '<p class="note">加载中…</p>';
+  try {
+    const { memories } = await api("/api/memories");
+    box.innerHTML = "";
+    for (const kind of ["profile", "fact", "followup"]) {
+      const h = document.createElement("h2"); h.textContent = KIND[kind]; box.appendChild(h);
+      const list = memories.filter((m) => m.kind === kind);
+      if (!list.length) { const p = document.createElement("p"); p.className = "note"; p.textContent = "还没有"; box.appendChild(p); }
+      for (const m of list) box.appendChild(memItem(m));
+    }
+  } catch (e) { box.innerHTML = ""; const p = document.createElement("p"); p.className = "note"; p.textContent = e.message; box.appendChild(p); }
+}
+function memItem(m) {
+  const d = document.createElement("div"); d.className = "mem";
+  const p = document.createElement("p"); p.textContent = m.content;
+  const edit = document.createElement("button"); edit.textContent = "改";
+  const del = document.createElement("button"); del.textContent = "删"; del.className = "del";
+  edit.onclick = async () => {
+    const v = prompt("改成：", m.content);
+    if (v && v.trim() && v !== m.content) {
+      try { await api("/api/memories/" + m.id, { method: "PUT", body: JSON.stringify({ content: v.trim() }) }); loadMemories(); }
+      catch (e) { alert(e.message); }
+    }
+  };
+  del.onclick = async () => {
+    if (!confirm("删掉这条记忆？删了它就不记得了。")) return;
+    try { await api("/api/memories/" + m.id, { method: "DELETE" }); loadMemories(); }
+    catch (e) { alert(e.message); }
+  };
+  d.append(p, edit, del); return d;
+}
+$("#addBtn").onclick = async () => {
+  const content = $("#newContent").value.trim();
+  if (!content) return;
+  try {
+    await api("/api/memories", { method: "POST", body: JSON.stringify({ kind: $("#newKind").value, content }) });
+    $("#newContent").value = ""; loadMemories();
+  } catch (e) { alert(e.message); }
+};
+$("#exportBtn").onclick = async () => {
+  try {
+    const res = await api("/api/export");
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "assistant-memory-" + new Date().toISOString().slice(0, 10) + ".json";
+    a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { alert(e.message); }
+};
+
+// ---------- 设置 ----------
+$("#apiUrl").value = cfg.url;
+$("#pwd").value = cfg.pwd;
+$("#voiceSel").value = voiceName();
+$("#voiceSel").onchange = () => localStorage.setItem("voice", $("#voiceSel").value);
+$("#tryVoice").onclick = () => {
+  localStorage.setItem("voice", $("#voiceSel").value);
+  unlockAudio();
+  if (!cfg.url || !cfg.pwd) { $("#status").textContent = "先填好后台地址和密码"; return; }
+  playVoice("嘿，是我！今天想吐槽点什么？我洗耳恭听，顺便帮你出出主意。");
+};
+function setName(n) { $("#title").textContent = n; document.title = n; }
+$("#saveBtn").onclick = async () => {
+  localStorage.setItem("apiUrl", $("#apiUrl").value.trim());
+  localStorage.setItem("pwd", $("#pwd").value);
+  const s = $("#status"); s.textContent = "测试中…";
+  try {
+    const r = await api("/api/check");
+    s.textContent = "已连接 ✓ " + r.name + " 准备好了";
+    setName(r.name); setMood("happy"); pop();
+    loadHistory();
+  } catch (e) { s.textContent = "没连上：" + e.message; setMood("q"); }
+};
+
+// ---------- 启动 ----------
+if (cfg.url && cfg.pwd) { loadHistory(); api("/api/check").then((r) => setName(r.name)).catch(() => {}); }
+else { show("setView"); loadHistory(); }
+</script>
+</body>
+</html>
