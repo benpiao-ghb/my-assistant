@@ -194,6 +194,7 @@
     <button id="speakBtn" role="menuitem">🔇 打字时朗读：关</button>
     <button id="navBrief" role="menuitem">📰 今日早报</button>
     <button id="navMem" role="menuitem">📒 记事本</button>
+    <button id="copyDiag" role="menuitem">📋 复制上次通话诊断</button>
     <button id="navSet" role="menuitem">⚙️ 设置和声音</button>
   </div>
   <div class="waves" aria-hidden="true"><i class="l"></i><i class="r"></i><i class="l"></i><i class="r"></i></div>
@@ -349,7 +350,14 @@ function talkFor(ms) {
   mug.classList.add("talking"); clearTimeout(talkTimer);
   talkTimer = setTimeout(() => mug.classList.remove("talking"), ms);
 }
-mug.addEventListener("click", pop);
+mug.addEventListener("click", () => {
+  // 通话中它在说话时，点杯子 = 打断它
+  if (typeof live !== "undefined" && live.on && live.sources.size) {
+    logDiag("tap-interrupt"); stopPlayback(); live.dropTurn = true; live.openUntil = 0;
+    $("#mood").textContent = "你说，我听着"; return;
+  }
+  pop();
+});
 // 杯子在说话时，让舞台的声波和影子一起动
 new MutationObserver(() => document.body.classList.toggle("talking", mug.classList.contains("talking")))
   .observe(mug, { attributes: true, attributeFilter: ["class"] });
@@ -497,7 +505,7 @@ async function startLive(intent) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
     bubble("error", "这个浏览器不支持实时通话，改用普通通话。"); startCall(); return;
   }
-  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echo: 0, floor: 0, openUntil: 0, intent: intent || null });
+  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echoPeak: 0, floor: 0, openUntil: 0, botSince: 0, dropTurn: false, intent: intent || null });
   document.body.classList.add("in-call");
   $("#input").readOnly = true; $("#input").placeholder = "通话中，直接说吧…";
   $("#mood").textContent = "接通中…";
@@ -505,6 +513,7 @@ async function startLive(intent) {
     // 必须在点击里创建并启动声音，iPhone 才允许播放
     live.ctx = new (window.AudioContext || window.webkitAudioContext)();
     await live.ctx.resume();
+    diag.events = []; diag.start = live.ctx.currentTime;
     live.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
@@ -535,28 +544,57 @@ async function startLive(intent) {
 }
 
 // 声音闸门：只把“像是你在说话”的声音发出去，其余一律当成安静。
-// 1) 平时：自动学环境噪音有多大，比噪音明显大才算说话（挡住空调、键盘、电视这类杂音）。
-// 2) 它说话时和刚说完的 0.8 秒：门槛更高，回声挡在外面；你大声插嘴还是能打断它。
-// 一旦判定你在说话，就保持打开一小会儿，免得把你的话切碎。
-const GATE = { minSpeech: 0.02, minBarge: 0.08, holdSpeech: 1.0, holdBarge: 1.2, tail: 0.8 };
+// 1) 平时：自动学环境噪音有多大，比噪音明显大才算说话。
+// 2) 它说话时：手机外放的回声可能很大。它每次开口的头 0.8 秒一律不放行，专门用来测回声有多大；
+//    之后只有明显比回声大的声音才算你插嘴。回声大小会一直跟着学（以前只在被挡住时才学，
+//    回声一大就被当成插嘴，永远学不到——这就是“说两句就停”的原因）。
+// 3) 一旦判定你在说话，就保持打开一小会儿，免得把你的话切碎。
+// 也可以直接点一下杯子打断它。
+const GATE = { minSpeech: 0.02, minBarge: 0.12, warmup: 0.8, holdSpeech: 1.0, holdBarge: 1.2, tail: 0.8 };
 function echoGate(f32) {
   let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
   const rms = Math.sqrt(sum / f32.length), now = live.ctx.currentTime;
   const botTalking = live.sources.size > 0 || now < live.playHead + GATE.tail;
   live.floor = live.floor || 0.008;
-  let threshold;
+  if (botTalking && !live.botSince) live.botSince = now;
+  if (!botTalking) live.botSince = 0;
+  let threshold, pass = false;
   if (botTalking) {
-    threshold = Math.max(GATE.minBarge, (live.echo || 0) * 3, live.floor * 4);
+    const warming = now - live.botSince < GATE.warmup;
+    threshold = Math.max(GATE.minBarge, (live.echoPeak || 0) * 2, live.floor * 4);
+    if (warming || (now >= (live.openUntil || 0) && rms <= threshold)) {
+      // 没在放行时，这段声音当成回声来学（取一个慢慢衰减的峰值）
+      live.echoPeak = Math.max((live.echoPeak || 0) * 0.995, Math.min(rms, 0.5));
+    }
+    if (!warming) {
+      if (now < (live.openUntil || 0)) pass = true;
+      else if (rms > threshold) { live.openUntil = now + GATE.holdBarge; pass = true; logDiag("barge", { rms, threshold, echo: live.echoPeak, sinceBot: now - live.botSince }); }
+    }
   } else {
     threshold = Math.max(GATE.minSpeech, live.floor * 3);
     if (rms < live.floor * 2) live.floor = live.floor * 0.97 + rms * 0.03; // 安静时慢慢学噪音
+    if (now < (live.openUntil || 0)) pass = true;
+    else if (rms > threshold) { live.openUntil = now + GATE.holdSpeech; pass = true; }
   }
   live.level = rms; live.threshold = threshold; showLevel();
-  if (now < (live.openUntil || 0)) return f32; // 你正在说，让你说完
-  if (rms > threshold) { live.openUntil = now + (botTalking ? GATE.holdBarge : GATE.holdSpeech); return f32; }
-  if (botTalking) live.echo = (live.echo || 0) * 0.9 + rms * 0.1; // 慢慢学回声有多大
-  return new Float32Array(f32.length);
+  return pass ? f32 : new Float32Array(f32.length);
 }
+
+// 诊断记录：记下每次“插嘴”和服务器说“被打断了”的时刻，挂电话后可以复制给 Claude 看
+const diag = { events: [], start: 0 };
+function logDiag(type, data = {}) {
+  if (!live.ctx) return;
+  const r = (x) => (typeof x === "number" ? Math.round(x * 1000) / 1000 : x);
+  diag.events.push({ t: r(live.ctx.currentTime - diag.start), type, ...Object.fromEntries(Object.entries(data).map(([k, v]) => [k, r(v)])) });
+  if (diag.events.length > 300) diag.events.shift();
+}
+function diagText() {
+  const ua = navigator.userAgent.replace(/\s+/g, " ").slice(0, 160);
+  const n = (t) => diag.events.filter((e) => e.type === t).length;
+  return `【晓岚通话诊断】${new Date().toLocaleString()}\n设备：${ua}\n插嘴放行 ${n("barge")} 次，服务器打断 ${n("interrupted")} 次，噪音底 ${(live.floor || 0).toFixed(3)}，回声峰 ${(live.echoPeak || 0).toFixed(3)}\n` +
+    diag.events.slice(-80).map((e) => JSON.stringify(e)).join("\n");
+}
+
 // 调试：通话时点一下杯子下面的状态文字，显示麦克风音量和门槛
 let showLevels = false;
 function showLevel() {
@@ -639,8 +677,10 @@ function onLiveMessage(ws, msg) {
   if (msg.goAway) reconnectLive(); // 这条连接快到 10 分钟了，提前续上
   const sc = msg.serverContent;
   if (!sc) return;
-  if (sc.interrupted) stopPlayback();
+  if (sc.interrupted) { logDiag("interrupted", { echo: live.echoPeak, level: live.level }); stopPlayback(); }
+  if (live.dropTurn) { if (sc.turnComplete) { live.dropTurn = false; flushLiveTurn(); } return; } // 你点杯子打断后，这一轮剩下的话不再播
   if (sc.inputTranscription && sc.inputTranscription.text) {
+    if (live.sources.size) logDiag("heard-while-talking", { text: sc.inputTranscription.text.slice(0, 30) });
     live.userText += sc.inputTranscription.text; $("#input").value = live.userText.slice(-120);
   }
   if (sc.outputTranscription && sc.outputTranscription.text) live.botText += sc.outputTranscription.text;
@@ -706,6 +746,7 @@ async function reconnectLive() {
 function endLive(silent) {
   if (!live.on && !live.ws) return;
   if (live.everReady) flushLiveTurn(true);
+  if (live.ctx && diag.events.length) localStorage.setItem("lastDiag", diagText());
   live.on = false;
   const ws = live.ws; live.ws = null;
   try { ws && ws.close(); } catch {}
@@ -736,6 +777,13 @@ function closeMenu() { $("#menu").classList.remove("on"); $("#gearBtn").classLis
 $("#gearBtn").onclick = (e) => { e.stopPropagation(); $("#menu").classList.toggle("on"); $("#gearBtn").classList.toggle("on"); };
 document.addEventListener("click", (e) => { if (!e.target.closest("#menu")) closeMenu(); });
 $("#navMem").onclick = () => show("memView");
+$("#copyDiag").onclick = async () => {
+  closeMenu();
+  const t = localStorage.getItem("lastDiag");
+  if (!t) { bubble("error", "还没有诊断记录：打一通电话、遇到它自己停下来的情况后再来复制"); return; }
+  try { await navigator.clipboard.writeText(t); bubble("error", "诊断记录已复制，粘贴发给 Claude 就行"); }
+  catch { bubble("assistant", t); } // 复制不了就直接显示出来，长按全选复制
+};
 $("#navBrief").onclick = () => show("briefView");
 $("#newsBtn").onclick = (e) => { e.stopPropagation(); show("briefView"); };
 $("#navSet").onclick = () => show("setView");
