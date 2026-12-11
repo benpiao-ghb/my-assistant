@@ -505,7 +505,7 @@ async function startLive(intent) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
     bubble("error", "这个浏览器不支持实时通话，改用普通通话。"); startCall(); return;
   }
-  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echoPeak: 0, floor: 0, openUntil: 0, botSince: 0, dropTurn: false, intent: intent || null });
+  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echoPeak: Number(localStorage.getItem("echoPeak") || 0) * 0.8, floor: 0, openUntil: 0, botSince: 0, dropTurn: false, intent: intent || null });
   document.body.classList.add("in-call");
   $("#input").readOnly = true; $("#input").placeholder = "通话中，直接说吧…";
   $("#mood").textContent = "接通中…";
@@ -550,7 +550,7 @@ async function startLive(intent) {
 //    回声一大就被当成插嘴，永远学不到——这就是“说两句就停”的原因）。
 // 3) 一旦判定你在说话，就保持打开一小会儿，免得把你的话切碎。
 // 也可以直接点一下杯子打断它。
-const GATE = { minSpeech: 0.02, minBarge: 0.12, warmup: 0.8, holdSpeech: 1.0, holdBarge: 1.2, tail: 0.8 };
+const GATE = { minSpeech: 0.02, minBarge: 0.2, warmup: 0.8, holdSpeech: 1.0, holdBarge: 1.2, tail: 0.8 };
 function echoGate(f32) {
   let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
   const rms = Math.sqrt(sum / f32.length), now = live.ctx.currentTime;
@@ -564,7 +564,7 @@ function echoGate(f32) {
     threshold = Math.max(GATE.minBarge, (live.echoPeak || 0) * 2, live.floor * 4);
     if (warming || (now >= (live.openUntil || 0) && rms <= threshold)) {
       // 没在放行时，这段声音当成回声来学（取一个慢慢衰减的峰值）
-      live.echoPeak = Math.max((live.echoPeak || 0) * 0.995, Math.min(rms, 0.5));
+      live.echoPeak = Math.max((live.echoPeak || 0) * 0.998, Math.min(rms, 0.5));
     }
     if (!warming) {
       if (now < (live.openUntil || 0)) pass = true;
@@ -747,6 +747,7 @@ function endLive(silent) {
   if (!live.on && !live.ws) return;
   if (live.everReady) flushLiveTurn(true);
   if (live.ctx && diag.events.length) localStorage.setItem("lastDiag", diagText());
+  if (live.echoPeak) localStorage.setItem("echoPeak", String(Math.min(live.echoPeak, 0.5))); // 记住这台手机的回声大小，下次一开始就用
   live.on = false;
   const ws = live.ws; live.ws = null;
   try { ws && ws.close(); } catch {}
