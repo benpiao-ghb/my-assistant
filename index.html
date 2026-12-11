@@ -161,6 +161,20 @@
     animation: ring 1.6s ease-out infinite; }
   @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(179,54,46,.45); } 100% { box-shadow: 0 0 0 14px rgba(179,54,46,0); } }
   body.in-call #sendBtn { display: none; }
+  /* 语音消息：输入框空着时显示 🎤，有字或有图时显示发送 */
+  #micBtn, #recCancel { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 2px solid var(--ink);
+    background: #fff; font-size: 19px; display: grid; place-items: center; }
+  #recCancel { display: none; font-size: 16px; }
+  body.has-text #micBtn { display: none; }
+  body:not(.has-text) #sendBtn { display: none; }
+  body.in-call #micBtn { display: none; }
+  body.recording #micBtn { background: var(--danger); color: #fff; border-color: var(--danger); animation: ring 1.6s ease-out infinite; }
+  body.recording #recCancel { display: grid; }
+  body.recording #photoBtn, body.recording #callBtn { display: none; }
+  body.recording #input { background: var(--cream); }
+  .voice-msg { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
+  .bubble .sub { display: block; font-size: 13px; opacity: .8; margin-top: 4px; }
+  .bubble .tag { display: block; font-size: 12px; color: var(--muted); margin-top: 6px; }
   body.in-call #input { background: var(--cream); }
   #mug.listening .body { animation: lean 2.4s ease-in-out infinite; }
   @keyframes lean { 0%,100% { transform: rotate(0); } 50% { transform: rotate(-4deg) translateX(-2px); } }
@@ -293,6 +307,9 @@
       <button class="btn ghost small" id="tryVoice" type="button">试听</button>
     </div>
     <p class="note">打 📞 电话时用这里选的 Gemini 声音，不限次数（选“手机自带”时用 Puck）。打字聊天时要不要朗读，在右上角齿轮菜单里开关：Gemini 声音每天 10 次，用完自动换成手机自带的声音。</p>
+    <label>联网搜索</label>
+    <div class="row" style="margin-top:0"><button class="btn ghost small" id="searchTest" type="button">🔎 测试联网搜索</button></div>
+    <div id="searchResult" class="note" style="white-space:pre-wrap;margin-top:8px"></div>
   </section>
 </main>
 
@@ -301,7 +318,9 @@
   <button id="callBtn" type="button" aria-label="语音通话" title="语音通话">📞</button>
   <button id="photoBtn" type="button" aria-label="发图片" title="发图片">📷</button>
   <input id="photoInput" type="file" accept="image/*" hidden>
+  <button id="recCancel" type="button" aria-label="不发了">✕</button>
   <textarea id="input" rows="1" placeholder="随便说点什么…"></textarea>
+  <button id="micBtn" type="button" aria-label="发语音" title="发语音">🎤</button>
   <button id="sendBtn" type="submit" aria-label="发送">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 11.5 20 4l-6.5 17-2.6-7.1L3 11.5Z" fill="#3A2618"/></svg>
   </button>
@@ -846,25 +865,28 @@ $("#composer").addEventListener("submit", (ev) => {
   if (!text && !photo) return;
   $("#input").value = ""; autosize();
   if (speakOn) unlockAudio(); // 在点击里唤醒声音，iPhone 才肯播放
-  const img = photo; clearPhoto();
+  const img = photo; clearPhoto(); updateSendMode();
   sendMessage(text, speakOn, img);
 });
-async function sendMessage(text, withVoice, img) {
-  bubble("user", text, img && img.url);
+async function sendMessage(text, withVoice, img, voice) {
+  const mine = voice ? voiceBubble(voice) : bubble("user", text, img && img.url);
   const wait = bubble("assistant typing", "…");
   $("#sendBtn").disabled = true;
   setThinking(true); setCallStatus("想一想…");
   try {
-    const { reply, mood } = await api("/api/chat", {
+    const { reply, mood, transcript, searched } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(img ? { image: { mimeType: "image/jpeg", data: img.data } } : {}),
+        ...(voice ? { audio: { mimeType: "audio/wav", data: voice.data } } : {}),
       }),
     });
     wait.remove();
+    if (voice && transcript) { const t = document.createElement("span"); t.className = "sub"; t.textContent = transcript; mine.appendChild(t); }
     setThinking(false); setMood(mood); pop();
-    bubble("assistant", reply);
+    const b = bubble("assistant", reply);
+    if (searched) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "🔎 已上网查过"; b.appendChild(t); }
     if (withVoice && call.on) { setCallStatus("在说…"); await playVoice(reply); }
     else if (withVoice) playVoice(reply); // 打字聊天：边读边可以继续打字，不用等它读完
     else talkFor(Math.min(2500, 500 + reply.length * 30));
@@ -876,7 +898,8 @@ async function sendMessage(text, withVoice, img) {
 }
 const input = $("#input");
 function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; }
-input.addEventListener("input", autosize);
+input.addEventListener("input", () => { autosize(); updateSendMode(); });
+function updateSendMode() { document.body.classList.toggle("has-text", !!input.value.trim() || !!photo); }
 input.addEventListener("keydown", (e) => {
   // 电脑上：回车发送，Shift+回车换行。手机上回车照常换行。
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) {
@@ -884,12 +907,90 @@ input.addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- 语音消息：点 🎤 开始录，再点一下发送，✕ 不发了（最长 60 秒） ----------
+const rec = { on: false, ctx: null, stream: null, node: null, chunks: [], len: 0, rate: 48000, t0: 0, timer: null };
+$("#micBtn").onclick = () => (rec.on ? stopRecording(true) : startRecording());
+$("#recCancel").onclick = () => stopRecording(false);
+async function startRecording() {
+  if (!cfg.pwd) { show("setView"); return; }
+  if (!navigator.mediaDevices || !window.AudioWorkletNode) { bubble("error", "这个浏览器录不了音"); return; }
+  try {
+    if (speakOn) unlockAudio();
+    stopVoice();
+    rec.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await rec.ctx.resume();
+    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
+    await rec.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+    const src = rec.ctx.createMediaStreamSource(rec.stream);
+    rec.node = new AudioWorkletNode(rec.ctx, "cap");
+    const silent = rec.ctx.createGain(); silent.gain.value = 0;
+    src.connect(rec.node); rec.node.connect(silent); silent.connect(rec.ctx.destination);
+    rec.chunks = []; rec.len = 0; rec.rate = rec.ctx.sampleRate;
+    rec.node.port.onmessage = (e) => { rec.chunks.push(e.data); rec.len += e.data.length; };
+    rec.on = true; rec.t0 = Date.now();
+    document.body.classList.add("recording"); mug.classList.add("listening");
+    $("#micBtn").textContent = "✓"; $("#input").readOnly = true;
+    const tick = () => {
+      const sec = Math.floor((Date.now() - rec.t0) / 1000);
+      $("#input").placeholder = `录音中 ${sec} 秒… 再点 ✓ 发送，点 ✕ 不发`; $("#mood").textContent = "在听你说…";
+      if (sec >= 60) stopRecording(true);
+    };
+    tick(); rec.timer = setInterval(tick, 500);
+  } catch (e) {
+    cleanupRecording();
+    bubble("error", e && e.name === "NotAllowedError" ? "没有麦克风权限。到 iPhone 设置 → Safari → 麦克风，改成“允许”。" : "录不了音：" + (e && e.message));
+  }
+}
+function cleanupRecording() {
+  clearInterval(rec.timer); rec.on = false;
+  try { rec.stream && rec.stream.getTracks().forEach((t) => t.stop()); } catch {}
+  try { rec.ctx && rec.ctx.close(); } catch {}
+  rec.stream = null; rec.ctx = null; rec.node = null;
+  document.body.classList.remove("recording"); mug.classList.remove("listening");
+  $("#micBtn").textContent = "🎤"; $("#input").readOnly = false; $("#input").placeholder = "随便说点什么…";
+  setMood(currentMood);
+}
+function stopRecording(send) {
+  if (!rec.on) return;
+  const dur = (Date.now() - rec.t0) / 1000, rate = rec.rate;
+  const all = new Float32Array(rec.len); let o = 0;
+  for (const c of rec.chunks) { all.set(c, o); o += c.length; }
+  rec.chunks = []; rec.len = 0;
+  cleanupRecording();
+  if (!send) return;
+  if (dur < 1) { bubble("error", "太短了，没听到你说话"); return; }
+  const wav = toWav(to16k(all, rate), 16000);
+  const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  const u8 = new Uint8Array(wav); let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  sendMessage("", speakOn, null, { data: btoa(bin), url, dur: Math.round(dur) });
+}
+function toWav(i16, rate) {
+  const buf = new ArrayBuffer(44 + i16.length * 2), v = new DataView(buf);
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + i16.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, i16.length * 2, true);
+  new Int16Array(buf, 44).set(i16);
+  return buf;
+}
+function voiceBubble(voice) {
+  const d = bubble("user", "");
+  const row = document.createElement("span"); row.className = "voice-msg"; row.textContent = `🎤 语音 ${voice.dur}″ ▶`;
+  const a = new Audio(voice.url);
+  row.onclick = () => { a.currentTime = 0; a.play().catch(() => {}); };
+  d.appendChild(row);
+  return d;
+}
+
 // ---------- 发图片：手机上会让你选拍照或相册；先在手机上压缩，省流量 ----------
 let photo = null; // { url, data }
 function clearPhoto() {
   if (photo) URL.revokeObjectURL(photo.url);
   photo = null; $("#photoPreview").classList.remove("on"); $("#photoInput").value = "";
   if (!call.on && !live.on) $("#input").placeholder = "随便说点什么…";
+  updateSendMode();
 }
 $("#photoBtn").onclick = () => $("#photoInput").click();
 $("#photoX").onclick = clearPhoto;
@@ -907,7 +1008,7 @@ $("#photoInput").onchange = async () => {
     const data = c.toDataURL("image/jpeg", 0.82).split(",")[1];
     if (photo) URL.revokeObjectURL(photo.url);
     photo = { url, data };
-    $("#photoImg").src = url; $("#photoPreview").classList.add("on");
+    $("#photoImg").src = url; $("#photoPreview").classList.add("on"); updateSendMode();
     $("#input").placeholder = "想问什么？（可以不写）"; $("#input").focus();
   } catch (e) {
     bubble("error", "这张图片打不开，换一张试试");
@@ -1044,6 +1145,19 @@ $("#apiUrl").value = cfg.url;
 $("#pwd").value = cfg.pwd;
 $("#voiceSel").value = voiceName();
 $("#voiceSel").onchange = () => localStorage.setItem("voice", $("#voiceSel").value);
+$("#searchTest").onclick = async () => {
+  const box = $("#searchResult");
+  const liveOff = liveNoSearch();
+  localStorage.removeItem("liveNoSearch"); // 顺便把“今天打电话先不搜”的标记清掉
+  box.textContent = "测试中，大概 10 秒…";
+  try {
+    const { results } = await api("/api/search-test", { method: "POST" });
+    box.textContent = results.map((r) => r.ok
+      ? `✓ ${r.model}：${r.searched ? "真的上网搜了" : "能用，但这次没有真的去搜"}\n   ${r.answer}`
+      : `✗ ${r.model}：${r.error}`).join("\n\n") +
+      `\n\n打电话的搜索：${liveOff ? "今天之前被自动关掉了（模型可能不支持），已重新打开，下一通电话会再试" : "开着"}`;
+  } catch (e) { box.textContent = "测试失败：" + e.message; }
+};
 $("#tryVoice").onclick = () => {
   localStorage.setItem("voice", $("#voiceSel").value);
   unlockAudio();
@@ -1064,6 +1178,7 @@ $("#saveBtn").onclick = async () => {
 };
 
 // ---------- 启动 ----------
+updateSendMode();
 if (cfg.url && cfg.pwd) { loadHistory(); api("/api/check").then((r) => setName(r.name)).catch(() => {}); }
 else { show("setView"); loadHistory(); }
 </script>
