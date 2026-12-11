@@ -512,6 +512,11 @@ async function startLive(intent) {
   try {
     // 必须在点击里创建并启动声音，iPhone 才允许播放
     live.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // iPhone 有时会把声音“挂起”（来通知、切换耳机/蓝牙、Siri 等），挂起后就听不到它了：记下来并马上恢复
+    live.ctx.onstatechange = () => {
+      logDiag("audio-" + live.ctx.state);
+      if (live.on && live.ctx.state !== "running" && live.ctx.state !== "closed") live.ctx.resume().catch(() => {});
+    };
     await live.ctx.resume();
     diag.events = []; diag.start = live.ctx.currentTime;
     live.stream = await navigator.mediaDevices.getUserMedia({
@@ -643,6 +648,7 @@ async function connectLive() {
     onLiveMessage(ws, msg);
   };
   ws.onclose = (ev) => {
+    logDiag("ws-close", { code: ev.code, reason: String(ev.reason || "").slice(0, 60) });
     if (live.ws !== ws) return;
     live.ready = false;
     if (!live.on) return;
@@ -664,6 +670,7 @@ async function connectLive() {
 }
 
 function onLiveMessage(ws, msg) {
+  if (msg.setupComplete) logDiag("connected");
   if (msg.setupComplete) {
     live.ready = true; live.everReady = true; live.retries = 0;
     $("#mood").textContent = "在听…"; setMood("happy"); pop();
@@ -674,7 +681,7 @@ function onLiveMessage(ws, msg) {
   }
   const up = msg.sessionResumptionUpdate;
   if (up && up.resumable !== false && up.newHandle) live.handle = up.newHandle;
-  if (msg.goAway) reconnectLive(); // 这条连接快到 10 分钟了，提前续上
+  if (msg.goAway) { logDiag("goaway"); reconnectLive(); } // 这条连接快到 10 分钟了，提前续上
   const sc = msg.serverContent;
   if (!sc) return;
   if (sc.interrupted) { logDiag("interrupted", { echo: live.echoPeak, level: live.level }); stopPlayback(); }
@@ -689,10 +696,16 @@ function onLiveMessage(ws, msg) {
     const d = p.inlineData || p.inline_data;
     if (d && d.data) playPcm(d.data, d.mimeType || d.mime_type);
   }
-  if (sc.turnComplete) flushLiveTurn();
+  if (sc.turnComplete) {
+    logDiag("turn-done", { heard: live.userText.length, said: live.botText.length, chunks: live.chunks || 0 });
+    live.chunks = 0;
+    flushLiveTurn();
+  }
 }
 
 function playPcm(b64, mime) {
+  live.chunks = (live.chunks || 0) + 1;
+  if (live.ctx.state !== "running") { logDiag("play-while-" + live.ctx.state); live.ctx.resume().catch(() => {}); }
   const m = /rate=(\d+)/.exec(mime || ""), rate = m ? Number(m[1]) : 24000;
   const bin = atob(b64), n = bin.length >> 1, f = new Float32Array(n);
   for (let i = 0; i < n; i++) {
@@ -732,6 +745,7 @@ function flushLiveTurn(final = false) {
 }
 
 async function reconnectLive() {
+  logDiag("reconnect");
   if (!live.on || live.reconnecting) return;
   live.reconnecting = true;
   const old = live.ws; live.ws = null; live.ready = false;
