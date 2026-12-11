@@ -65,6 +65,33 @@
     background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 6px; min-width: 168px;
     box-shadow: 0 6px 18px rgba(58,38,24,.18); display: none; }
   #menu.on { display: block; }
+  #newsBtn { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 10px; z-index: 5;
+    height: 34px; padding: 0 12px; border-radius: 999px; border: 2px solid var(--ink); background: #fff;
+    font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 4px; }
+  #newsBtn.fresh::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); margin-left: 2px; }
+  body.sub #newsBtn { display: none; }
+
+  /* 早报 */
+  .brief-date { font-family: Georgia, "Songti SC", serif; font-size: 20px; font-weight: 700; margin: 4px 0 2px; }
+  .brief-sec h3 { font-size: 15px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid var(--ink); }
+  .brief-item { margin-bottom: 12px; }
+  .brief-item b { display: block; font-size: 16px; line-height: 1.4; }
+  .brief-item p { margin: 3px 0 0; color: #4d3d30; font-size: 15px; }
+  .brief-item a { font-size: 12px; color: var(--muted); text-decoration: none; }
+  .brief-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+
+  /* 图片 */
+  #photoBtn { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 2px solid var(--ink);
+    background: #fff; font-size: 19px; display: grid; place-items: center; }
+  body.in-call #photoBtn { display: none; }
+  #photoPreview { display: none; position: relative; align-self: flex-start; margin: 10px 12px 0; }
+  #photoPreview.on { display: block; }
+  #photoPreview img { height: 72px; border-radius: 10px; border: 2px solid var(--ink); }
+  #photoPreview img { display: block; }
+  #photoPreview button { position: absolute; top: -8px; right: -10px; width: 24px; height: 24px; border-radius: 50%;
+    border: 0; background: var(--ink); color: #fff; font-size: 13px; line-height: 24px; padding: 0; }
+  .bubble a { color: #1F4E8C; word-break: break-all; }
+  .bubble img { display: block; max-width: 200px; max-height: 240px; border-radius: 10px; margin-bottom: 4px; }
   #menu button { display: flex; width: 100%; gap: 10px; align-items: center; background: none; border: 0;
     padding: 10px 12px; border-radius: 10px; font-size: 15px; text-align: left; }
   #menu button:active { background: var(--cream); }
@@ -162,8 +189,10 @@
   <button id="gearBtn" aria-label="菜单" title="菜单">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#3A2618" d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.3 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4-2.1-1.6ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg>
   </button>
+  <button id="newsBtn" aria-label="今日早报">📰 早报</button>
   <div id="menu" role="menu">
     <button id="speakBtn" role="menuitem">🔇 打字时朗读：关</button>
+    <button id="navBrief" role="menuitem">📰 今日早报</button>
     <button id="navMem" role="menuitem">📒 记事本</button>
     <button id="navSet" role="menuitem">⚙️ 设置和声音</button>
   </div>
@@ -232,6 +261,11 @@
     </div>
   </section>
 
+  <section id="briefView" class="view">
+    <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
+    <div id="briefBox"></div>
+  </section>
+
   <section id="setView" class="view">
     <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
     <label for="apiUrl">后台地址</label>
@@ -261,8 +295,11 @@
   </section>
 </main>
 
+<div id="photoPreview"><img id="photoImg" alt="要发的图片"><button type="button" id="photoX" aria-label="不发这张">✕</button></div>
 <form id="composer">
   <button id="callBtn" type="button" aria-label="语音通话" title="语音通话">📞</button>
+  <button id="photoBtn" type="button" aria-label="发图片" title="发图片">📷</button>
+  <input id="photoInput" type="file" accept="image/*" hidden>
   <textarea id="input" rows="1" placeholder="随便说点什么…"></textarea>
   <button id="sendBtn" type="submit" aria-label="发送">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 11.5 20 4l-6.5 17-2.6-7.1L3 11.5Z" fill="#3A2618"/></svg>
@@ -397,6 +434,7 @@ function deviceSpeak(text) {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const call = { on: false, rec: null, text: "", busy: false };
 $("#callBtn").onclick = () => {
+  if (photo) clearPhoto();
   if (live.on) return endLive();
   if (call.on) return endCall();
   startLive();
@@ -451,14 +489,15 @@ function listen() {
 const live = { on: false, ws: null, ctx: null, stream: null, node: null, handle: null, ready: false, everReady: false,
   greeted: false, retries: 0, reconnecting: false, playHead: 0, sources: new Set(), userText: "", botText: "" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const liveNoSearch = () => localStorage.getItem("liveNoSearch") === new Date().toDateString();
 const liveVoice = () => (voiceName() === "device" ? "Puck" : voiceName());
 
-async function startLive() {
+async function startLive(intent) {
   if (!cfg.url || !cfg.pwd) { show("setView"); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
     bubble("error", "这个浏览器不支持实时通话，改用普通通话。"); startCall(); return;
   }
-  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echo: 0, bargeUntil: 0 });
+  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echo: 0, floor: 0, openUntil: 0, intent: intent || null });
   document.body.classList.add("in-call");
   $("#input").readOnly = true; $("#input").placeholder = "通话中，直接说吧…";
   $("#mood").textContent = "接通中…";
@@ -495,19 +534,36 @@ async function startLive() {
   }
 }
 
-// 防回声：它说话时（以及刚说完的 0.4 秒），麦克风里只有比回声明显大的声音才算你在插嘴，
-// 其余都当成安静发出去，免得它听到自己的声音把自己打断。
+// 声音闸门：只把“像是你在说话”的声音发出去，其余一律当成安静。
+// 1) 平时：自动学环境噪音有多大，比噪音明显大才算说话（挡住空调、键盘、电视这类杂音）。
+// 2) 它说话时和刚说完的 0.8 秒：门槛更高，回声挡在外面；你大声插嘴还是能打断它。
+// 一旦判定你在说话，就保持打开一小会儿，免得把你的话切碎。
+const GATE = { minSpeech: 0.02, minBarge: 0.08, holdSpeech: 1.0, holdBarge: 1.2, tail: 0.8 };
 function echoGate(f32) {
   let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
   const rms = Math.sqrt(sum / f32.length), now = live.ctx.currentTime;
-  const botTalking = live.sources.size > 0 || now < live.playHead + 0.4;
-  if (!botTalking) { live.bargeUntil = 0; return f32; }
-  if (now < (live.bargeUntil || 0)) return f32; // 已经判定你在插嘴，就让你说完这一段
-  const threshold = Math.max(0.05, (live.echo || 0) * 2.5);
-  if (rms > threshold) { live.bargeUntil = now + 1.2; return f32; }
-  live.echo = (live.echo || 0) * 0.9 + rms * 0.1; // 慢慢学回声有多大
+  const botTalking = live.sources.size > 0 || now < live.playHead + GATE.tail;
+  live.floor = live.floor || 0.008;
+  let threshold;
+  if (botTalking) {
+    threshold = Math.max(GATE.minBarge, (live.echo || 0) * 3, live.floor * 4);
+  } else {
+    threshold = Math.max(GATE.minSpeech, live.floor * 3);
+    if (rms < live.floor * 2) live.floor = live.floor * 0.97 + rms * 0.03; // 安静时慢慢学噪音
+  }
+  live.level = rms; live.threshold = threshold; showLevel();
+  if (now < (live.openUntil || 0)) return f32; // 你正在说，让你说完
+  if (rms > threshold) { live.openUntil = now + (botTalking ? GATE.holdBarge : GATE.holdSpeech); return f32; }
+  if (botTalking) live.echo = (live.echo || 0) * 0.9 + rms * 0.1; // 慢慢学回声有多大
   return new Float32Array(f32.length);
 }
+// 调试：通话时点一下杯子下面的状态文字，显示麦克风音量和门槛
+let showLevels = false;
+function showLevel() {
+  if (!showLevels || !live.on) return;
+  $("#mood").textContent = `音量 ${(live.level * 100).toFixed(1)} / 门槛 ${(live.threshold * 100).toFixed(1)}${live.level > live.threshold ? " ●" : ""}`;
+}
+$("#mood").addEventListener("click", () => { if (live.on) showLevels = !showLevels; });
 
 function to16k(f32, rate) {
   const ratio = rate / 16000, n = Math.floor(f32.length / ratio), out = new Int16Array(n);
@@ -532,7 +588,7 @@ function sendAudio(i16) {
 async function connectLive() {
   const t = await api("/api/live-token", {
     method: "POST",
-    body: JSON.stringify({ voice: liveVoice(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    body: JSON.stringify({ voice: liveVoice(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, intent: live.greeted ? null : live.intent, noSearch: liveNoSearch() }),
   });
   if (!live.on) return;
   const setup = t.setup;
@@ -553,6 +609,12 @@ async function connectLive() {
     live.ready = false;
     if (!live.on) return;
     console.log("live closed", ev.code, ev.reason);
+    // 第一次连不上，可能是这个模型不支持搜索：去掉搜索再试一次（当天记住）
+    if (!live.everReady && !liveNoSearch()) {
+      localStorage.setItem("liveNoSearch", new Date().toDateString());
+      connectLive().catch(() => { endLive(true); bubble("error", "实时通话没接通，先改用普通通话。"); startCall(); });
+      return;
+    }
     if (!live.everReady || ++live.retries > 3) {
       endLive(true);
       bubble("error", "实时通话断了（" + ev.code + (ev.reason ? " " + ev.reason : "") + "），先改用普通通话。");
@@ -569,7 +631,7 @@ function onLiveMessage(ws, msg) {
     $("#mood").textContent = "在听…"; setMood("happy"); pop();
     if (!live.greeted) {
       live.greeted = true;
-      ws.send(JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text: "（电话接通了）" }] }], turnComplete: true } }));
+      ws.send(JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text: live.intent === "brief" ? "（电话接通了。给我播一下今天的早报吧）" : "（电话接通了）" }] }], turnComplete: true } }));
     }
   }
   const up = msg.sessionResumptionUpdate;
@@ -619,6 +681,8 @@ function stopPlayback() {
 function flushLiveTurn(final = false) {
   const user = live.userText.trim(), bot = live.botText.trim();
   live.userText = ""; live.botText = ""; $("#input").value = "";
+  // 听岔了的那种轮次（只有一两个外文词，它回“没听清”）不显示、不存，免得把记忆弄乱
+  if (!final && user && /没听清|听不清|再说一遍/.test(bot) && !/[\u4e00-\u9fff]/.test(user) && user.split(/\s+/).length <= 2) return;
   const turns = [];
   if (user) { bubble("user", user); turns.push({ role: "user", text: user }); }
   if (bot) { bubble("assistant", bot); turns.push({ role: "assistant", text: bot }); }
@@ -661,25 +725,42 @@ window.addEventListener("pagehide", () => { if (live.on) endLive(true); });
 function show(id) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === id));
   $("#composer").style.display = id === "chatView" ? "flex" : "none";
+  $("#photoPreview").style.display = id === "chatView" ? "" : "none";
   document.body.classList.toggle("sub", id !== "chatView"); // 看记事本、设置时把杯子缩小
   closeMenu();
   if (id === "memView") loadMemories();
+  if (id === "briefView") loadBrief();
   if (id === "chatView") scrollChat();
 }
 function closeMenu() { $("#menu").classList.remove("on"); $("#gearBtn").classList.remove("on"); }
 $("#gearBtn").onclick = (e) => { e.stopPropagation(); $("#menu").classList.toggle("on"); $("#gearBtn").classList.toggle("on"); };
 document.addEventListener("click", (e) => { if (!e.target.closest("#menu")) closeMenu(); });
 $("#navMem").onclick = () => show("memView");
+$("#navBrief").onclick = () => show("briefView");
+$("#newsBtn").onclick = (e) => { e.stopPropagation(); show("briefView"); };
 $("#navSet").onclick = () => show("setView");
 document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => show("chatView")));
 
 // ---------- 聊天 ----------
 function scrollChat() { const c = $("#chatView"); c.scrollTop = c.scrollHeight; }
 const chat = $("#chatView");
-function bubble(role, text) {
+// 把文字里的网址变成能点的链接
+function appendLinked(el, text) {
+  const re = /https?:\/\/[^\s<>"'）)\]】，。、；]+/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const a = document.createElement("a");
+    a.href = m[0]; a.textContent = m[0]; a.target = "_blank"; a.rel = "noopener";
+    el.appendChild(a); last = m.index + m[0].length;
+  }
+  if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+}
+function bubble(role, text, imgUrl) {
   const d = document.createElement("div");
   d.className = "bubble " + role;
-  d.textContent = text;
+  if (imgUrl) { const im = document.createElement("img"); im.src = imgUrl; im.alt = "图片"; d.appendChild(im); }
+  if (text) appendLinked(d, text);
   chat.querySelector(".empty")?.remove();
   chat.appendChild(d);
   chat.scrollTop = chat.scrollHeight;
@@ -699,20 +780,24 @@ $("#composer").addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (call.on) return;
   const text = $("#input").value.trim();
-  if (!text) return;
+  if (!text && !photo) return;
   $("#input").value = ""; autosize();
   if (speakOn) unlockAudio(); // 在点击里唤醒声音，iPhone 才肯播放
-  sendMessage(text, speakOn);
+  const img = photo; clearPhoto();
+  sendMessage(text, speakOn, img);
 });
-async function sendMessage(text, withVoice) {
-  bubble("user", text);
+async function sendMessage(text, withVoice, img) {
+  bubble("user", text, img && img.url);
   const wait = bubble("assistant typing", "…");
   $("#sendBtn").disabled = true;
   setThinking(true); setCallStatus("想一想…");
   try {
     const { reply, mood } = await api("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({
+        message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(img ? { image: { mimeType: "image/jpeg", data: img.data } } : {}),
+      }),
     });
     wait.remove();
     setThinking(false); setMood(mood); pop();
@@ -735,6 +820,108 @@ input.addEventListener("keydown", (e) => {
     e.preventDefault(); $("#composer").requestSubmit();
   }
 });
+
+// ---------- 发图片：手机上会让你选拍照或相册；先在手机上压缩，省流量 ----------
+let photo = null; // { url, data }
+function clearPhoto() {
+  if (photo) URL.revokeObjectURL(photo.url);
+  photo = null; $("#photoPreview").classList.remove("on"); $("#photoInput").value = "";
+  if (!call.on && !live.on) $("#input").placeholder = "随便说点什么…";
+}
+$("#photoBtn").onclick = () => $("#photoInput").click();
+$("#photoX").onclick = clearPhoto;
+$("#photoInput").onchange = async () => {
+  const f = $("#photoInput").files[0];
+  if (!f) return;
+  try {
+    const url = URL.createObjectURL(f);
+    const im = new Image();
+    await new Promise((ok, bad) => { im.onload = ok; im.onerror = bad; im.src = url; });
+    const scale = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(im.naturalWidth * scale); c.height = Math.round(im.naturalHeight * scale);
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    const data = c.toDataURL("image/jpeg", 0.82).split(",")[1];
+    if (photo) URL.revokeObjectURL(photo.url);
+    photo = { url, data };
+    $("#photoImg").src = url; $("#photoPreview").classList.add("on");
+    $("#input").placeholder = "想问什么？（可以不写）"; $("#input").focus();
+  } catch (e) {
+    bubble("error", "这张图片打不开，换一张试试");
+  }
+};
+
+// ---------- 新闻早班车 ----------
+const SECTION_ICON = { world: "🌍", finance: "💹", china: "🇨🇳", us: "🇺🇸", ai: "🤖" };
+function todayKey() { return new Intl.DateTimeFormat("en-CA").format(new Date()); }
+function markBriefSeen() { localStorage.setItem("briefSeen", todayKey()); $("#newsBtn").classList.remove("fresh"); }
+if (localStorage.getItem("briefSeen") !== todayKey()) $("#newsBtn").classList.add("fresh");
+async function loadBrief(refresh) {
+  const box = $("#briefBox");
+  box.innerHTML = '<p class="note">' + (refresh ? "正在重新整理今天的新闻，大概要 20 秒…" : "加载中…（如果今天还没准备好，会现做一份，大概 20 秒）") + "</p>";
+  setThinking(true);
+  try {
+    const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const { brief } = await api("/api/brief?tz=" + tz + (refresh ? "&refresh=1" : ""));
+    setThinking(false); setMood("happy"); markBriefSeen();
+    renderBrief(brief);
+  } catch (e) {
+    setThinking(false); setMood("q");
+    box.innerHTML = ""; const p = document.createElement("p"); p.className = "note"; p.textContent = e.message; box.appendChild(p);
+  }
+}
+function renderBrief(brief) {
+  const box = $("#briefBox"); box.innerHTML = "";
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  box.appendChild(el("div", "brief-date", "早班车 · " + (brief.date || "")));
+  const acts = el("div", "brief-actions");
+  const listen = el("button", "btn small", "📞 打电话听早报");
+  listen.onclick = () => { show("chatView"); startLive("brief"); };
+  const again = el("button", "btn ghost small", "🔄 重新整理");
+  again.onclick = () => loadBrief(true);
+  acts.append(listen, again); box.appendChild(acts);
+  let total = 0;
+  for (const sec of brief.sections || []) {
+    const wrap = el("div", "brief-sec");
+    wrap.appendChild(el("h3", "", (SECTION_ICON[sec.key] || "") + " " + sec.title));
+    if (!sec.items.length) wrap.appendChild(el("p", "note", "今天这一类没抓到合适的新闻"));
+    for (const it of sec.items) {
+      total++;
+      const d = el("div", "brief-item");
+      d.appendChild(el("b", "", it.title));
+      if (it.summary) d.appendChild(el("p", "", it.summary));
+      const a = el("a", "", "来源：" + it.source + " ↗"); a.href = it.link; a.target = "_blank"; a.rel = "noopener";
+      d.appendChild(a);
+      wrap.appendChild(d);
+    }
+    box.appendChild(wrap);
+  }
+  if (!total) box.appendChild(el("p", "note", "今天一条新闻都没抓到。"));
+  const mine = el("div", "note"); mine.style.marginTop = "20px";
+  box.appendChild(mine); loadSources(mine);
+  const rep = el("details", "note"); rep.style.marginTop = "12px";
+  rep.appendChild(el("summary", "", "各新闻源的抓取情况"));
+  rep.appendChild(el("p", "", (brief.report || []).join("；")));
+  box.appendChild(rep);
+}
+
+async function loadSources(box) {
+  const CAT = { world: "国际", finance: "财经", china: "中国", us: "美国", ai: "AI 和机器人" };
+  try {
+    const { sources } = await api("/api/sources");
+    box.innerHTML = "";
+    const h = document.createElement("div");
+    h.textContent = sources.length ? "你加的新闻源（跟晓岚说「加上某某」或「去掉某某」就能改）：" : "想加新闻源？直接跟晓岚说「早报加上某某」，下一份早报就生效。";
+    box.appendChild(h);
+    for (const x of sources) {
+      const row = document.createElement("div"); row.className = "mem"; row.style.marginTop = "6px";
+      const p = document.createElement("p"); p.textContent = `${x.name} · ${CAT[x.category] || x.category} · ${x.domain}`;
+      const del = document.createElement("button"); del.className = "del"; del.textContent = "去掉";
+      del.onclick = async () => { await api("/api/sources/" + x.id, { method: "DELETE" }).catch(() => {}); loadSources(box); };
+      row.append(p, del); box.appendChild(row);
+    }
+  } catch { box.innerHTML = ""; }
+}
 
 // ---------- 记事本 ----------
 async function loadMemories() {
