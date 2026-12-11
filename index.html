@@ -873,8 +873,9 @@ async function sendMessage(text, withVoice, img, voice) {
   const wait = bubble("assistant typing", "…");
   $("#sendBtn").disabled = true;
   setThinking(true); setCallStatus("想一想…");
+  const sentAt = performance.now();
   try {
-    const { reply, mood, transcript, searched } = await api("/api/chat", {
+    const { reply, mood, transcript, searched, ms } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -886,7 +887,11 @@ async function sendMessage(text, withVoice, img, voice) {
     if (voice && transcript) { const t = document.createElement("span"); t.className = "sub"; t.textContent = transcript; mine.appendChild(t); }
     setThinking(false); setMood(mood); pop();
     const b = bubble("assistant", reply);
-    if (searched) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "🔎 已上网查过"; b.appendChild(t); }
+    // 小字标出用了多久：总共几秒（含上传），其中模型想了几秒
+    const total = ((performance.now() - sentAt) / 1000).toFixed(1);
+    const tag = document.createElement("span"); tag.className = "tag";
+    tag.textContent = (searched ? "🔎 已上网查过 · " : "") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "");
+    b.appendChild(tag);
     if (withVoice && call.on) { setCallStatus("在说…"); await playVoice(reply); }
     else if (withVoice) playVoice(reply); // 打字聊天：边读边可以继续打字，不用等它读完
     else talkFor(Math.min(2500, 500 + reply.length * 30));
@@ -979,7 +984,13 @@ function voiceBubble(voice) {
   const d = bubble("user", "");
   const row = document.createElement("span"); row.className = "voice-msg"; row.textContent = `🎤 语音 ${voice.dur}″ ▶`;
   const a = new Audio(voice.url);
-  row.onclick = () => { a.currentTime = 0; a.play().catch(() => {}); };
+  const label = (on) => { row.textContent = `🎤 语音 ${voice.dur}″ ${on ? "⏸" : "▶"}`; };
+  // 点一下播放，再点一下停；放完自动回到 ▶
+  row.onclick = () => {
+    if (!a.paused) { a.pause(); a.currentTime = 0; label(false); return; }
+    a.currentTime = 0; a.play().then(() => label(true)).catch(() => {});
+  };
+  a.onended = () => label(false);
   d.appendChild(row);
   return d;
 }
