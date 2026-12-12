@@ -212,6 +212,7 @@
     <button id="speakBtn" role="menuitem">🔇 打字时朗读：关</button>
     <button id="navBrief" role="menuitem">📰 今日早报</button>
     <button id="navMem" role="menuitem">📒 记事本</button>
+    <button id="snapBtn" role="menuitem">📸 截个图存证</button>
     <button id="navBugs" role="menuitem">🐞 问题记录</button>
     <button id="copyDiag" role="menuitem">📋 复制上次通话诊断</button>
     <button id="updBtn" role="menuitem">🔄 更新到最新版</button>
@@ -351,7 +352,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12c";
+const APP_VERSION = "2026-12-12d";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -959,6 +960,62 @@ $("#bugAdd").onclick = async () => {
     $("#bugText").value = ""; loadBugs();
   } catch (e) { alert(e.message); }
 };
+// ---------- 截图存证：把最近的聊天画成一张图，放进聊天，同时存到后台（之后记问题时自动挂上） ----------
+function wrapLines(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text).split("\n")) {
+    let line = "";
+    for (const ch of para) {
+      if (ctx.measureText(line + ch).width > maxW && line) { out.push(line); line = ch; } else line += ch;
+    }
+    out.push(line);
+  }
+  return out;
+}
+async function snapChat() {
+  const S = 2, W = 390, pad = 12, maxBubble = W * 0.78, lh = 22, font = '16px -apple-system, "PingFang SC", sans-serif';
+  const measure = document.createElement("canvas").getContext("2d"); measure.font = font;
+  // 从最新往前取，最多画 1800 像素高
+  const items = [];
+  let total = 76;
+  for (const el of [...chat.querySelectorAll(".bubble")].reverse()) {
+    if (el.classList.contains("typing")) continue;
+    const role = el.classList.contains("user") ? "user" : el.classList.contains("error") ? "error" : "assistant";
+    const lines = wrapLines(measure, el.innerText.trim(), maxBubble - 24);
+    const img = el.querySelector("img");
+    const imgH = img && img.naturalWidth ? Math.min(220, (maxBubble - 24) * img.naturalHeight / img.naturalWidth) : 0;
+    const h = lines.length * lh + 20 + (imgH ? imgH + 8 : 0);
+    if (total + h + 10 > 1800 && items.length) break;
+    items.unshift({ role, lines, img: imgH ? img : null, imgH, h }); total += h + 10;
+  }
+  const c = document.createElement("canvas"); c.width = W * S; c.height = total * S;
+  const g = c.getContext("2d"); g.scale(S, S);
+  g.fillStyle = "#FFFBF4"; g.fillRect(0, 0, W, total);
+  g.fillStyle = "#3A2618"; g.font = 'bold 15px -apple-system, "PingFang SC", sans-serif';
+  g.fillText("晓岚聊天截图", pad, 24);
+  g.fillStyle = "#7A6A5C"; g.font = '12px -apple-system, "PingFang SC", sans-serif';
+  g.fillText(`${new Date().toLocaleString()} · 版本 ${APP_VERSION}`, pad, 42);
+  g.font = font;
+  let y = 56;
+  for (const it of items) {
+    const textW = Math.max(...it.lines.map((l) => measure.measureText(l).width), it.img ? maxBubble - 24 : 0);
+    const bw = Math.min(maxBubble, textW + 24), x = it.role === "user" ? W - pad - bw : pad;
+    g.beginPath(); g.roundRect ? g.roundRect(x, y, bw, it.h, 14) : g.rect(x, y, bw, it.h);
+    g.fillStyle = it.role === "user" ? "#9DB4D0" : it.role === "error" ? "#FFFBF4" : "#fff"; g.fill();
+    if (it.role === "assistant") { g.lineWidth = 2; g.strokeStyle = "#3A2618"; g.stroke(); }
+    let ty = y + 10;
+    if (it.img) { try { g.drawImage(it.img, x + 12, ty, maxBubble - 24, it.imgH); } catch {} ty += it.imgH + 8; }
+    g.fillStyle = it.role === "user" ? "#1F2D3D" : it.role === "error" ? "#C0392B" : "#3A2618";
+    for (const l of it.lines) { g.fillText(l, x + 12, ty + 16); ty += lh; }
+    y += it.h + 10;
+  }
+  const url = c.toDataURL("image/jpeg", 0.85);
+  bubble("user", "📸 聊天截图（已存进问题记录的待用截图）", url);
+  try { await api("/api/snap", { method: "POST", body: JSON.stringify({ image: { mimeType: "image/jpeg", data: url.split(",")[1] } }) }); }
+  catch (e) { bubble("error", "截图没存上：" + e.message); }
+}
+$("#snapBtn").onclick = () => { closeMenu(); show("chatView"); setTimeout(snapChat, 100); };
+
 // 晓岚在聊天里记下问题后，补上手机信息和最近一次通话诊断
 function attachBug(id) {
   api(`/api/bugs/${id}/attach`, { method: "POST", body: JSON.stringify({ client: clientInfo(), diag: localStorage.getItem("lastDiag") || "" }) }).catch(() => {});
@@ -1028,7 +1085,7 @@ async function sendMessage(text, withVoice, img, voice) {
   setThinking(true); setCallStatus("想一想…");
   const sentAt = performance.now();
   try {
-    const { reply, mood, transcript, searched, ms, model, searchNote, bugId } = await api("/api/chat", {
+    const { reply, mood, transcript, searched, ms, model, searchNote, bugId, snap } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1045,6 +1102,7 @@ async function sendMessage(text, withVoice, img, voice) {
     const tag = document.createElement("span"); tag.className = "tag";
     tag.textContent = (searched ? "🔎 已上网查过 · " : searchNote ? `⚠️ ${searchNote} · ` : "能搜但这次没搜 · ") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "");
     b.appendChild(tag);
+    if (snap) setTimeout(snapChat, 300); // 你让它“截个图”
     if (bugId) {
       attachBug(bugId);
       const bt = document.createElement("span"); bt.className = "tag"; bt.textContent = `🐞 已记进问题记录 #${bugId}（齿轮菜单里看）`; b.appendChild(bt);
