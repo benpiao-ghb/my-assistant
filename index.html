@@ -524,7 +524,7 @@ async function startLive(intent) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
     bubble("error", "这个浏览器不支持实时通话，改用普通通话。"); startCall(); return;
   }
-  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echoPeak: Number(localStorage.getItem("echoPeak") || 0) * 0.8, floor: 0, openUntil: 0, botSince: 0, dropTurn: false, intent: intent || null });
+  Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echoPeak: Number(localStorage.getItem("echoPeak") || 0) * 0.8, floor: 0, openUntil: 0, botSince: 0, dropTurn: false, intent: intent || null, stat: null, talkStart: 0, talkLast: 0, waitFrom: 0, lastSrv: 0, healed: false, heardLogged: false });
   document.body.classList.add("in-call");
   $("#input").readOnly = true; $("#input").placeholder = "通话中，直接说吧…";
   $("#mood").textContent = "接通中…";
@@ -541,6 +541,8 @@ async function startLive(intent) {
     live.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
+    const track = live.stream.getAudioTracks()[0];
+    if (track) { track.onmute = () => logDiag("mic-muted"); track.onunmute = () => logDiag("mic-unmuted"); track.onended = () => logDiag("mic-ended"); }
     const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
     await live.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
     const src = live.ctx.createMediaStreamSource(live.stream);
@@ -601,6 +603,25 @@ function echoGate(f32) {
     else if (rms > threshold) { live.openUntil = now + GATE.holdSpeech; pass = true; }
   }
   live.level = rms; live.threshold = threshold; showLevel();
+  // 诊断统计：每 10 秒记一笔麦克风情况
+  const st = live.stat || (live.stat = { since: now, max: 0, passed: 0, frames: 0 });
+  st.max = Math.max(st.max, rms); st.frames++; if (pass) st.passed++;
+  if (now - st.since >= 10) {
+    logDiag("mic", { max: st.max, passed: st.passed, frames: st.frames, ws: live.ws ? live.ws.readyState : -1, ready: live.ready ? 1 : 0, bot: botTalking ? 1 : 0 });
+    live.stat = { since: now, max: 0, passed: 0, frames: 0 };
+  }
+  // 看门狗：你说了 1.5 秒以上的话，6 秒内服务器一点反应都没有，就记下来并重连一次
+  if (pass && !botTalking) {
+    if (!live.talkStart || now - live.talkLast > 2) live.talkStart = now;
+    live.talkLast = now;
+    if (now - live.talkStart >= 1.5 && !live.waitFrom) live.waitFrom = now;
+  }
+  if (live.waitFrom && live.lastSrv > live.waitFrom) live.waitFrom = 0;
+  if (live.waitFrom && now - live.waitFrom > 6) {
+    logDiag("no-response", { wait: now - live.waitFrom, ws: live.ws ? live.ws.readyState : -1, ready: live.ready ? 1 : 0 });
+    live.waitFrom = 0;
+    if (!live.healed) { live.healed = true; reconnectLive(); }
+  }
   return pass ? f32 : new Float32Array(f32.length);
 }
 
@@ -689,6 +710,9 @@ async function connectLive() {
 }
 
 function onLiveMessage(ws, msg) {
+  if (live.ctx) live.lastSrv = live.ctx.currentTime;
+  if (msg.serverContent && msg.serverContent.inputTranscription && !live.heardLogged) { live.heardLogged = true; logDiag("server-heard"); }
+  if (msg.serverContent && msg.serverContent.turnComplete) live.heardLogged = false;
   if (msg.setupComplete) logDiag("connected");
   if (msg.setupComplete) {
     live.ready = true; live.everReady = true; live.retries = 0;
