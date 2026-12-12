@@ -61,7 +61,9 @@
     width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; opacity: .55;
     display: grid; place-items: center; }
   #gearBtn:hover, #gearBtn.on { opacity: 1; }
-  #menu { position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 40px); right: 10px; z-index: 6;
+  /* fixed：菜单不能放在 header 里被裁掉（header 有 overflow:hidden，菜单一长最后几项就看不见了） */
+  #menu { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 40px); right: 10px; z-index: 50;
+    max-height: calc(100dvh - 70px); overflow-y: auto;
     background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 6px; min-width: 168px;
     box-shadow: 0 6px 18px rgba(58,38,24,.18); display: none; }
   #menu.on { display: block; }
@@ -352,7 +354,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12g";
+const APP_VERSION = "2026-12-12h";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
