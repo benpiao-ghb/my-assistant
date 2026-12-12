@@ -284,9 +284,10 @@
 
   <section id="bugView" class="view">
     <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
-    <p class="note">你在聊天里跟晓岚说"把这个问题记下来"，它问清楚后就记在这里，还会附上当时的聊天、最近一次通话诊断和手机信息。按"复制全部"，粘贴发给 Claude 就行。</p>
+    <p class="note">你在聊天里跟晓岚说"把这个问题记下来"，它问清楚后就记在这里，还会附上当时的聊天、最近一次通话诊断和手机信息。聊天里发过的截图也会挂上。按"打包导出"存成一个文件，发给 Claude 就行。</p>
     <div class="row">
-      <button class="btn small" id="bugCopy">📋 复制全部</button>
+      <button class="btn small" id="bugPack">📦 打包导出（含截图）</button>
+      <button class="btn ghost small" id="bugCopy">📋 只复制文字</button>
       <button class="btn ghost small" id="bugClear">清空</button>
     </div>
     <div id="bugList"></div>
@@ -350,7 +351,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12b";
+const APP_VERSION = "2026-12-12c";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -896,13 +897,46 @@ async function loadBugs() {
       const del = document.createElement("button"); del.textContent = "删"; del.className = "del";
       del.onclick = async () => { try { await api("/api/bugs/" + b.id, { method: "DELETE" }); loadBugs(); } catch (e) { alert(e.message); } };
       d.appendChild(p); d.appendChild(del); box.appendChild(d);
+      if (b.images && b.images.length) {
+        const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 10px";
+        for (const id of b.images) {
+          const im = document.createElement("img"); im.style.cssText = "width:72px;height:72px;object-fit:cover;border-radius:8px;border:2px solid var(--line)";
+          bugImage(id).then((u) => (im.src = u)).catch(() => {});
+          row.appendChild(im);
+        }
+        box.appendChild(row);
+      }
     }
   } catch (e) { box.innerHTML = ""; const p = document.createElement("p"); p.className = "note"; p.textContent = e.message; box.appendChild(p); }
 }
+const bugImgCache = {};
+async function bugImage(id) {
+  if (!bugImgCache[id]) bugImgCache[id] = api("/api/bugs/img/" + id).then((r) => `data:${r.mime};base64,${r.data}`);
+  return bugImgCache[id];
+}
+// 打包：文字 + 截图 放进一个网页文件，用 iPhone 的分享发出去或存到“文件”
+$("#bugPack").onclick = async () => {
+  if (!bugCache.length) { alert("还没有记录"); return; }
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  let html = `<!DOCTYPE html><meta charset="utf-8"><title>晓岚问题记录</title><body style="font-family:sans-serif;max-width:800px;margin:auto"><pre style="white-space:pre-wrap">${esc(bugsText(bugCache))}</pre>`;
+  for (const b of bugCache.slice().reverse()) {
+    for (const id of b.images || []) {
+      try { html += `<h3>#${b.id} 的截图</h3><img style="max-width:100%" src="${await bugImage(id)}">`; } catch {}
+    }
+  }
+  html += "</body>";
+  const name = `xiaolan-bugs-${new Date().toISOString().slice(0, 10)}.html`;
+  const file = new File([html], name, { type: "text/html" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "晓岚问题记录" }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+};
 function bugsText(bugs) {
   return `【晓岚问题记录】共 ${bugs.length} 条，导出于 ${new Date().toLocaleString()}\n\n` + bugs.slice().reverse().map((b) => {
     let c = {}; try { c = JSON.parse(b.client || "{}"); } catch {}
     return [`===== #${b.id} ${b.title} =====`, `记录时间：${new Date(b.created_at).toLocaleString()}`, b.report,
+      b.images && b.images.length ? `截图：${b.images.length} 张（在打包文件里）` : "",
       c.version ? `网页版本：${c.version}；手机：${c.ua || ""}` : "",
       b.context ? `--- 当时的聊天 ---\n${b.context}` : "",
       b.diag ? `--- 最近一次通话诊断 ---\n${b.diag}` : ""].filter(Boolean).join("\n");
