@@ -352,7 +352,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12e";
+const APP_VERSION = "2026-12-12f";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -542,48 +542,78 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const liveNoSearch = () => localStorage.getItem("liveNoSearch") === new Date().toDateString();
 const liveVoice = () => (voiceName() === "device" ? "Puck" : voiceName());
 
+// 麦克风接到采样节点上：通话和语音消息共用。优先用 AudioWorklet；iPhone 上偶尔注册失败，就退回老办法 ScriptProcessor。
+// onAudio 每次收到一小段 Float32Array；stale() 返回 true 表示中途已经取消，这时返回 null。
+const CAP_CODE = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
+async function attachMic(ctx, stream, onAudio, stale = () => false) {
+  let node = null;
+  if (window.AudioWorkletNode && ctx.audioWorklet) {
+    try {
+      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([CAP_CODE], { type: "application/javascript" })));
+      if (stale()) return null;
+      node = new AudioWorkletNode(ctx, "cap");
+      node.port.onmessage = (e) => onAudio(e.data);
+    } catch (err) { console.log("worklet failed, fallback", err); node = null; }
+  }
+  if (stale()) return null;
+  if (!node) {
+    node = ctx.createScriptProcessor(4096, 1, 1);
+    node.onaudioprocess = (e) => onAudio(new Float32Array(e.inputBuffer.getChannelData(0)));
+  }
+  const src = ctx.createMediaStreamSource(stream);
+  const silent = ctx.createGain(); silent.gain.value = 0; // 节点要连到输出才会跑，但不出声
+  src.connect(node); node.connect(silent); silent.connect(ctx.destination);
+  return node;
+}
+
 async function startLive(intent) {
   if (!cfg.url || !cfg.pwd) { show("setView"); return; }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioWorkletNode) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     bubble("error", "这个浏览器不支持实时通话，改用普通通话。"); startCall(); return;
   }
   Object.assign(live, { on: true, handle: null, ready: false, everReady: false, greeted: false, retries: 0, userText: "", botText: "", echoPeak: Number(localStorage.getItem("echoPeak") || 0) * 0.8, floor: 0, openUntil: 0, botSince: 0, dropTurn: false, intent: intent || null, stat: null, talkStart: 0, talkLast: 0, waitFrom: 0, lastSrv: 0, healed: false, heardLogged: false });
   document.body.classList.add("in-call");
   $("#input").readOnly = true; $("#input").placeholder = "通话中，直接说吧…";
   $("#mood").textContent = "接通中…";
+  // 准备期间（等权限、等麦克风）你已经挂断了：把这次打开的东西关掉就走
+  let ctx = null;
+  const gone = () => !live.on || live.ctx !== ctx;
+  const bail = (stream) => { try { stream && stream.getTracks().forEach((t) => t.stop()); } catch {} if (ctx && ctx.state !== "closed") ctx.close().catch(() => {}); };
   try {
     // 必须在点击里创建并启动声音，iPhone 才允许播放
-    live.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx = live.ctx = new (window.AudioContext || window.webkitAudioContext)();
     // iPhone 有时会把声音“挂起”（来通知、切换耳机/蓝牙、Siri 等），挂起后就听不到它了：记下来并马上恢复
-    live.ctx.onstatechange = () => {
-      logDiag("audio-" + live.ctx.state);
-      if (live.on && live.ctx.state !== "running" && live.ctx.state !== "closed") live.ctx.resume().catch(() => {});
+    ctx.onstatechange = () => {
+      if (gone()) return;
+      logDiag("audio-" + ctx.state);
+      if (ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {});
     };
-    await live.ctx.resume();
-    diag.events = []; diag.start = live.ctx.currentTime;
-    live.stream = await navigator.mediaDevices.getUserMedia({
+    await ctx.resume();
+    if (gone()) return bail();
+    diag.events = []; diag.start = ctx.currentTime;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
+    if (gone()) return bail(stream);
+    live.stream = stream;
     const track = live.stream.getAudioTracks()[0];
     if (track) { track.onmute = () => logDiag("mic-muted"); track.onunmute = () => logDiag("mic-unmuted"); track.onended = () => logDiag("mic-ended"); }
-    const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
-    await live.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
-    const src = live.ctx.createMediaStreamSource(live.stream);
-    live.node = new AudioWorkletNode(live.ctx, "cap");
-    const silent = live.ctx.createGain(); silent.gain.value = 0;
-    src.connect(live.node); live.node.connect(silent); silent.connect(live.ctx.destination);
     let chunks = [], len = 0;
-    live.node.port.onmessage = (e) => {
-      chunks.push(e.data); len += e.data.length;
-      if (len < live.ctx.sampleRate * 0.1) return; // 每 0.1 秒发一次
+    const node = await attachMic(ctx, stream, (f32) => {
+      if (gone()) return;
+      chunks.push(f32); len += f32.length;
+      if (len < ctx.sampleRate * 0.1) return; // 每 0.1 秒发一次
       const all = new Float32Array(len); let o = 0;
       for (const c of chunks) { all.set(c, o); o += c.length; }
       chunks = []; len = 0;
-      sendAudio(to16k(echoGate(all), live.ctx.sampleRate));
-    };
+      sendAudio(to16k(echoGate(all), ctx.sampleRate));
+    }, gone);
+    if (!node) return bail(stream);
+    live.node = node;
     await connectLive();
   } catch (e) {
     console.log("live start failed", e);
+    if (ctx && gone()) return bail(); // 已经挂断了，不用再报错
     const msg = e && e.name === "NotAllowedError"
       ? "没有麦克风权限。到 iPhone 设置 → Safari → 麦克风，改成“允许”。"
       : "实时通话没接通（" + (e && e.message ? e.message : "未知原因") + "），先改用普通通话。";
@@ -1100,7 +1130,7 @@ async function sendMessage(text, withVoice, img, voice) {
     // 小字标出用了多久：总共几秒（含上传），其中模型想了几秒
     const total = ((performance.now() - sentAt) / 1000).toFixed(1);
     const tag = document.createElement("span"); tag.className = "tag";
-    tag.textContent = (searched ? "🔎 已上网查过 · " : searchNote ? `⚠️ ${searchNote} · ` : "能搜但这次没搜 · ") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "");
+    tag.textContent = (searched ? "🔎 已上网查过 · " : searchNote ? `⚠️ ${searchNote} · ` : "没上网 · ") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "");
     b.appendChild(tag);
     if (snap) setTimeout(snapChat, 300); // 你让它“截个图”
     if (bugId) {
@@ -1164,25 +1194,9 @@ async function startRecording() {
     rec.stream = stream;
     if (stale()) { stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); return; }
     rec.rate = ctx.sampleRate;
-    const src = ctx.createMediaStreamSource(stream);
-    const silent = ctx.createGain(); silent.gain.value = 0; silent.connect(ctx.destination);
-    let node = null;
-    // 优先用 AudioWorklet；iPhone 上偶尔注册失败，就退回老办法 ScriptProcessor，照样能录
-    if (window.AudioWorkletNode && ctx.audioWorklet) {
-      try {
-        const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
-        await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
-        if (stale()) { stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); return; }
-        node = new AudioWorkletNode(ctx, "cap");
-        node.port.onmessage = (e) => onAudio(e.data);
-      } catch (err) { console.log("worklet failed, fallback", err); node = null; }
-    }
-    if (!node) {
-      node = ctx.createScriptProcessor(4096, 1, 1);
-      node.onaudioprocess = (e) => onAudio(new Float32Array(e.inputBuffer.getChannelData(0)));
-    }
+    const node = await attachMic(ctx, stream, onAudio, stale);
+    if (!node) { stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); return; }
     rec.node = node;
-    src.connect(node); node.connect(silent);
     rec.timer = setInterval(tick, 500);
   } catch (e) {
     if (rec.token === token) cleanupRecording();
