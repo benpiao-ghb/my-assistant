@@ -352,7 +352,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12d";
+const APP_VERSION = "2026-12-12e";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -1133,32 +1133,60 @@ $("#micBtn").onclick = () => (rec.on ? stopRecording(true) : startRecording());
 $("#recCancel").onclick = () => stopRecording(false);
 async function startRecording() {
   if (!cfg.pwd) { show("setView"); return; }
-  if (!navigator.mediaDevices || !window.AudioWorkletNode) { bubble("error", "这个浏览器录不了音"); return; }
+  if (!navigator.mediaDevices) { bubble("error", "这个浏览器录不了音"); return; }
+  if (rec.on) return;
+  // 先立刻给反应：麦克风准备好之前显示“准备中”，免得你以为没点上、提前开口被切掉
+  const token = (rec.token = (rec.token || 0) + 1);
+  rec.on = true; rec.live = false; rec.t0 = Date.now(); rec.tapAt = Date.now(); rec.chunks = []; rec.len = 0;
+  document.body.classList.add("recording"); mug.classList.add("listening");
+  $("#micBtn").textContent = "✓"; $("#input").readOnly = true;
+  $("#input").placeholder = "麦克风准备中，稍等…"; $("#mood").textContent = "准备中…";
+  const stale = () => !rec.on || rec.token !== token; // 准备期间你点了 ✓ 或 ✕
+  const tick = () => {
+    if (!rec.live) return;
+    const sec = Math.floor((Date.now() - rec.t0) / 1000);
+    $("#input").placeholder = `🔴 录音中 ${sec} 秒，说吧… 点 ✓ 发送，点 ✕ 不发`; $("#mood").textContent = "在听你说…";
+    if (sec >= 60) stopRecording(true);
+  };
+  const onAudio = (f32) => {
+    if (rec.token !== token || !rec.on) return;
+    if (!rec.live) { rec.live = true; rec.t0 = Date.now(); if (navigator.vibrate) navigator.vibrate(30); tick(); }
+    rec.chunks.push(f32); rec.len += f32.length;
+  };
+  let ctx, stream;
   try {
     if (speakOn) unlockAudio();
     stopVoice();
-    rec.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    await rec.ctx.resume();
-    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
-    await rec.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
-    const src = rec.ctx.createMediaStreamSource(rec.stream);
-    rec.node = new AudioWorkletNode(rec.ctx, "cap");
-    const silent = rec.ctx.createGain(); silent.gain.value = 0;
-    src.connect(rec.node); rec.node.connect(silent); silent.connect(rec.ctx.destination);
-    rec.chunks = []; rec.len = 0; rec.rate = rec.ctx.sampleRate;
-    rec.node.port.onmessage = (e) => { rec.chunks.push(e.data); rec.len += e.data.length; };
-    rec.on = true; rec.t0 = Date.now();
-    document.body.classList.add("recording"); mug.classList.add("listening");
-    $("#micBtn").textContent = "✓"; $("#input").readOnly = true;
-    const tick = () => {
-      const sec = Math.floor((Date.now() - rec.t0) / 1000);
-      $("#input").placeholder = `录音中 ${sec} 秒… 再点 ✓ 发送，点 ✕ 不发`; $("#mood").textContent = "在听你说…";
-      if (sec >= 60) stopRecording(true);
-    };
-    tick(); rec.timer = setInterval(tick, 500);
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    rec.ctx = ctx;
+    await ctx.resume();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    rec.stream = stream;
+    if (stale()) { stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); return; }
+    rec.rate = ctx.sampleRate;
+    const src = ctx.createMediaStreamSource(stream);
+    const silent = ctx.createGain(); silent.gain.value = 0; silent.connect(ctx.destination);
+    let node = null;
+    // 优先用 AudioWorklet；iPhone 上偶尔注册失败，就退回老办法 ScriptProcessor，照样能录
+    if (window.AudioWorkletNode && ctx.audioWorklet) {
+      try {
+        const code = "class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap);";
+        await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+        if (stale()) { stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); return; }
+        node = new AudioWorkletNode(ctx, "cap");
+        node.port.onmessage = (e) => onAudio(e.data);
+      } catch (err) { console.log("worklet failed, fallback", err); node = null; }
+    }
+    if (!node) {
+      node = ctx.createScriptProcessor(4096, 1, 1);
+      node.onaudioprocess = (e) => onAudio(new Float32Array(e.inputBuffer.getChannelData(0)));
+    }
+    rec.node = node;
+    src.connect(node); node.connect(silent);
+    rec.timer = setInterval(tick, 500);
   } catch (e) {
-    cleanupRecording();
+    if (rec.token === token) cleanupRecording();
+    else { try { stream && stream.getTracks().forEach((t) => t.stop()); ctx && ctx.close(); } catch {} }
     bubble("error", e && e.name === "NotAllowedError" ? "没有麦克风权限。到 iPhone 设置 → Safari → 麦克风，改成“允许”。" : "录不了音：" + (e && e.message));
   }
 }
@@ -1173,6 +1201,7 @@ function cleanupRecording() {
 }
 function stopRecording(send) {
   if (!rec.on) return;
+  if (!rec.live) { cleanupRecording(); if (send) bubble("error", "麦克风还没准备好，没录到。等出现“🔴 录音中”再说话。"); return; }
   const dur = (Date.now() - rec.t0) / 1000, rate = rec.rate;
   const all = new Float32Array(rec.len); let o = 0;
   for (const c of rec.chunks) { all.set(c, o); o += c.length; }
