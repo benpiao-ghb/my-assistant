@@ -212,6 +212,7 @@
     <button id="speakBtn" role="menuitem">🔇 打字时朗读：关</button>
     <button id="navBrief" role="menuitem">📰 今日早报</button>
     <button id="navMem" role="menuitem">📒 记事本</button>
+    <button id="navBugs" role="menuitem">🐞 问题记录</button>
     <button id="copyDiag" role="menuitem">📋 复制上次通话诊断</button>
     <button id="updBtn" role="menuitem">🔄 更新到最新版</button>
     <button id="navSet" role="menuitem">⚙️ 设置和声音</button>
@@ -281,6 +282,19 @@
     </div>
   </section>
 
+  <section id="bugView" class="view">
+    <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
+    <p class="note">你在聊天里跟晓岚说"把这个问题记下来"，它问清楚后就记在这里，还会附上当时的聊天、最近一次通话诊断和手机信息。按"复制全部"，粘贴发给 Claude 就行。</p>
+    <div class="row">
+      <button class="btn small" id="bugCopy">📋 复制全部</button>
+      <button class="btn ghost small" id="bugClear">清空</button>
+    </div>
+    <div id="bugList"></div>
+    <h2>手动记一条</h2>
+    <textarea id="bugText" rows="3" style="width:100%;box-sizing:border-box;border:2px solid var(--line);border-radius:12px;padding:8px;font:inherit" placeholder="哪里不对、你本来期待它怎么做"></textarea>
+    <div class="row"><button class="btn small" id="bugAdd">记下来</button></div>
+  </section>
+
   <section id="briefView" class="view">
     <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
     <div id="briefBox"></div>
@@ -336,7 +350,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12a";
+const APP_VERSION = "2026-12-12b";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -836,6 +850,7 @@ function show(id) {
   closeMenu();
   if (id === "memView") loadMemories();
   if (id === "briefView") loadBrief();
+  if (id === "bugView") loadBugs();
   if (id === "chatView") scrollChat();
 }
 function closeMenu() { $("#menu").classList.remove("on"); $("#gearBtn").classList.remove("on"); }
@@ -863,6 +878,57 @@ $("#updBtn").onclick = async () => {
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
 setTimeout(checkUpdate, 3000);
+
+// ---------- 问题记录 ----------
+$("#navBugs").onclick = () => show("bugView");
+const clientInfo = () => ({ ua: navigator.userAgent.slice(0, 200), version: APP_VERSION, screen: `${screen.width}x${screen.height}`, time: new Date().toLocaleString() });
+let bugCache = [];
+async function loadBugs() {
+  const box = $("#bugList"); box.innerHTML = '<p class="note">加载中…</p>';
+  try {
+    const { bugs } = await api("/api/bugs");
+    bugCache = bugs; box.innerHTML = "";
+    if (!bugs.length) { box.innerHTML = '<p class="note">还没有记录</p>'; return; }
+    for (const b of bugs) {
+      const d = document.createElement("div"); d.className = "mem";
+      const p = document.createElement("p");
+      p.textContent = `#${b.id} ${b.title}\n${b.report}`; p.style.whiteSpace = "pre-wrap";
+      const del = document.createElement("button"); del.textContent = "删"; del.className = "del";
+      del.onclick = async () => { try { await api("/api/bugs/" + b.id, { method: "DELETE" }); loadBugs(); } catch (e) { alert(e.message); } };
+      d.appendChild(p); d.appendChild(del); box.appendChild(d);
+    }
+  } catch (e) { box.innerHTML = ""; const p = document.createElement("p"); p.className = "note"; p.textContent = e.message; box.appendChild(p); }
+}
+function bugsText(bugs) {
+  return `【晓岚问题记录】共 ${bugs.length} 条，导出于 ${new Date().toLocaleString()}\n\n` + bugs.slice().reverse().map((b) => {
+    let c = {}; try { c = JSON.parse(b.client || "{}"); } catch {}
+    return [`===== #${b.id} ${b.title} =====`, `记录时间：${new Date(b.created_at).toLocaleString()}`, b.report,
+      c.version ? `网页版本：${c.version}；手机：${c.ua || ""}` : "",
+      b.context ? `--- 当时的聊天 ---\n${b.context}` : "",
+      b.diag ? `--- 最近一次通话诊断 ---\n${b.diag}` : ""].filter(Boolean).join("\n");
+  }).join("\n\n");
+}
+$("#bugCopy").onclick = async () => {
+  if (!bugCache.length) { alert("还没有记录"); return; }
+  const t = bugsText(bugCache);
+  try { await navigator.clipboard.writeText(t); alert(`已复制 ${bugCache.length} 条，粘贴发给 Claude 就行`); }
+  catch { show("chatView"); bubble("assistant", t); } // 复制不了就显示出来，长按全选复制
+};
+$("#bugClear").onclick = async () => {
+  if (!bugCache.length || !confirm(`清空全部 ${bugCache.length} 条问题记录？（发给 Claude 之后再清）`)) return;
+  try { await api("/api/bugs/all", { method: "DELETE" }); loadBugs(); } catch (e) { alert(e.message); }
+};
+$("#bugAdd").onclick = async () => {
+  const report = $("#bugText").value.trim(); if (!report) return;
+  try {
+    await api("/api/bugs", { method: "POST", body: JSON.stringify({ report, client: clientInfo(), diag: localStorage.getItem("lastDiag") || "" }) });
+    $("#bugText").value = ""; loadBugs();
+  } catch (e) { alert(e.message); }
+};
+// 晓岚在聊天里记下问题后，补上手机信息和最近一次通话诊断
+function attachBug(id) {
+  api(`/api/bugs/${id}/attach`, { method: "POST", body: JSON.stringify({ client: clientInfo(), diag: localStorage.getItem("lastDiag") || "" }) }).catch(() => {});
+}
 
 $("#copyDiag").onclick = async () => {
   closeMenu();
@@ -928,7 +994,7 @@ async function sendMessage(text, withVoice, img, voice) {
   setThinking(true); setCallStatus("想一想…");
   const sentAt = performance.now();
   try {
-    const { reply, mood, transcript, searched, ms, model, searchNote } = await api("/api/chat", {
+    const { reply, mood, transcript, searched, ms, model, searchNote, bugId } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -945,6 +1011,10 @@ async function sendMessage(text, withVoice, img, voice) {
     const tag = document.createElement("span"); tag.className = "tag";
     tag.textContent = (searched ? "🔎 已上网查过 · " : searchNote ? `⚠️ ${searchNote} · ` : "能搜但这次没搜 · ") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "");
     b.appendChild(tag);
+    if (bugId) {
+      attachBug(bugId);
+      const bt = document.createElement("span"); bt.className = "tag"; bt.textContent = `🐞 已记进问题记录 #${bugId}（齿轮菜单里看）`; b.appendChild(bt);
+    }
     if (withVoice && call.on) { setCallStatus("在说…"); await playVoice(reply); }
     else if (withVoice) playVoice(reply); // 打字聊天：边读边可以继续打字，不用等它读完
     else talkFor(Math.min(2500, 500 + reply.length * 30));
