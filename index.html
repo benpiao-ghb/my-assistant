@@ -142,6 +142,14 @@
   main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
   .view { display: none; flex: 1; overflow-y: auto; padding: 14px 12px; }
   .view.on { display: block; }
+  .use-item { margin: 14px 0; }
+  .use-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .use-head b { font-weight: 700; }
+  .use-bar { height: 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; margin-top: 4px; }
+  .use-bar i { display: block; height: 100%; background: #7BC67E; }
+  .use-bar i.warn { background: #F2B84B; }
+  .use-bar i.full { background: #E0644F; }
+  .use-sub { font-size: 12px; opacity: .65; margin-top: 2px; }
   #chatView.on { display: flex; flex-direction: column; gap: 10px; }
   .bubble { max-width: 84%; padding: 9px 14px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; }
   .bubble.user { align-self: flex-end; background: var(--blue); color: var(--blue-ink); border-bottom-right-radius: 5px; }
@@ -218,6 +226,7 @@
     <button id="navBugs" role="menuitem">🐞 问题记录</button>
     <button id="copyDiag" role="menuitem">📋 复制上次通话诊断</button>
     <button id="updBtn" role="menuitem">🔄 更新到最新版</button>
+    <button id="navUse" role="menuitem">📊 额度用量</button>
     <button id="navSet" role="menuitem">⚙️ 设置和声音</button>
   </div>
   <div class="waves" aria-hidden="true"><i class="l"></i><i class="r"></i><i class="l"></i><i class="r"></i></div>
@@ -299,6 +308,11 @@
     <div class="row"><button class="btn small" id="bugAdd">记下来</button></div>
   </section>
 
+  <section id="useView" class="view">
+    <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button><button class="btn ghost small" id="useRefresh" type="button">🔄 刷新</button></div>
+    <div id="useBox"></div>
+  </section>
+
   <section id="briefView" class="view">
     <div class="row" style="margin-top:0"><button class="btn ghost small" data-back>← 回到聊天</button></div>
     <div id="briefBox"></div>
@@ -330,6 +344,8 @@
       <button class="btn ghost small" id="tryVoice" type="button">试听</button>
     </div>
     <p class="note">打 📞 电话时用这里选的 Gemini 声音，不限次数（选“手机自带”时用 Puck）。打字聊天时要不要朗读，在右上角齿轮菜单里开关：Gemini 声音每天 10 次，用完自动换成手机自带的声音。</p>
+    <label>额度用量</label>
+    <div class="row" style="margin-top:0"><button class="btn ghost small" id="setUse" type="button">📊 看看各模型和搜索用了多少</button></div>
     <label>联网搜索</label>
     <div class="row" style="margin-top:0"><button class="btn ghost small" id="searchTest" type="button">🔎 测试联网搜索</button></div>
     <div id="searchResult" class="note" style="white-space:pre-wrap;margin-top:8px"></div>
@@ -354,7 +370,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12h";
+const APP_VERSION = "2026-12-12i";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -885,6 +901,7 @@ function show(id) {
   if (id === "memView") loadMemories();
   if (id === "briefView") loadBrief();
   if (id === "bugView") loadBugs();
+  if (id === "useView") loadUsage();
   if (id === "chatView") scrollChat();
 }
 function closeMenu() { $("#menu").classList.remove("on"); $("#gearBtn").classList.remove("on"); }
@@ -1061,6 +1078,40 @@ $("#copyDiag").onclick = async () => {
   catch { bubble("assistant", t); } // 复制不了就直接显示出来，长按全选复制
 };
 $("#navBrief").onclick = () => show("briefView");
+$("#navUse").onclick = () => show("useView");
+$("#setUse").onclick = () => show("useView");
+$("#useRefresh").onclick = () => loadUsage();
+
+// ---------- 额度用量：每个模型、每个搜索用了多少，进度条显示 ----------
+async function loadUsage() {
+  const box = $("#useBox");
+  box.innerHTML = '<p class="note">查询中…</p>';
+  try {
+    const rep = await api("/api/usage");
+    box.innerHTML = "";
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    box.appendChild(el("h2", "", "📊 额度用量"));
+    const PER = { day: "今天", month: "本月", total: "累计（送的）", none: "今天" };
+    for (const x of rep.items) {
+      const d = el("div", "use-item");
+      const head = el("div", "use-head");
+      head.append(el("b", "", x.label), el("span", "", x.limit ? `${x.used} / ${x.limit}` : `${x.used} 次`));
+      d.appendChild(head);
+      if (x.limit) {
+        const pct = Math.min(100, Math.round((x.used / x.limit) * 100));
+        const bar = el("div", "use-bar"); const fill = el("i", pct >= 90 ? "full" : pct >= 70 ? "warn" : "");
+        fill.style.width = Math.max(pct, x.used ? 2 : 0) + "%"; bar.appendChild(fill); d.appendChild(bar);
+        d.appendChild(el("div", "use-sub", `${PER[x.period]}用了 ${pct}%，还剩 ${Math.max(0, x.limit - x.used)} · ${x.name.replace("search:", "")} · ${x.source}`));
+      } else {
+        d.appendChild(el("div", "use-sub", `${PER[x.period]} · 不限次数 · ${x.name}`));
+      }
+      box.appendChild(d);
+    }
+    box.appendChild(el("p", "note", rep.note + " 晓岚自己记的数字只算这个助理用掉的；Google 那边的准确数字在 AI Studio 里看。"));
+  } catch (e) {
+    box.innerHTML = ""; const p = document.createElement("p"); p.className = "note"; p.textContent = "查不到用量：" + e.message; box.appendChild(p);
+  }
+}
 $("#newsBtn").onclick = (e) => { e.stopPropagation(); show("briefView"); };
 $("#navSet").onclick = () => show("setView");
 document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => show("chatView")));
@@ -1338,6 +1389,13 @@ function renderBrief(brief) {
     box.appendChild(wrap);
   }
   if (!total) box.appendChild(el("p", "note", "今天一条新闻都没抓到。"));
+  if (brief.usage) {
+    const u = el("div", "brief-sec");
+    u.appendChild(el("h3", "", "📊 额度用量"));
+    const p = el("p", "", brief.usage); p.style.whiteSpace = "pre-wrap"; u.appendChild(p);
+    const more = el("button", "btn ghost small", "看进度条 →"); more.onclick = () => show("useView"); u.appendChild(more);
+    box.appendChild(u);
+  }
   const mine = el("div", "note"); mine.style.marginTop = "20px";
   box.appendChild(mine); loadSources(mine);
   const rep = el("details", "note"); rep.style.marginTop = "12px";
