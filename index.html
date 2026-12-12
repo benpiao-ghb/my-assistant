@@ -875,7 +875,7 @@ async function sendMessage(text, withVoice, img, voice) {
   setThinking(true); setCallStatus("想一想…");
   const sentAt = performance.now();
   try {
-    const { reply, mood, transcript, searched, ms } = await api("/api/chat", {
+    const { reply, mood, transcript, searched, ms, model } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -890,7 +890,7 @@ async function sendMessage(text, withVoice, img, voice) {
     // 小字标出用了多久：总共几秒（含上传），其中模型想了几秒
     const total = ((performance.now() - sentAt) / 1000).toFixed(1);
     const tag = document.createElement("span"); tag.className = "tag";
-    tag.textContent = (searched ? "🔎 已上网查过 · " : "") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "");
+    tag.textContent = (searched ? "🔎 已上网查过 · " : "没联网 · ") + `⏱ ${total} 秒` + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "");
     b.appendChild(tag);
     if (withVoice && call.on) { setCallStatus("在说…"); await playVoice(reply); }
     else if (withVoice) playVoice(reply); // 打字聊天：边读边可以继续打字，不用等它读完
