@@ -988,7 +988,13 @@ function stopRecording(send) {
   rec.chunks = []; rec.len = 0;
   cleanupRecording();
   if (!send) return;
-  if (dur < 1) { bubble("error", "太短了，没听到你说话"); return; }
+  if (dur < 1 || all.length < rate * 0.8) { bubble("error", "太短了，没听到你说话"); return; }
+  // 检查到底录到声音没有：iPhone 有时麦克风被别的东西占着，录下来全是静音
+  let peak = 0; for (let i = 0; i < all.length; i += 4) { const a = Math.abs(all[i]); if (a > peak) peak = a; }
+  if (peak < 0.01) {
+    bubble("error", "这段没录到声音（全是静音），所以没发。可能麦克风被占住了：把晓岚彻底关掉（从后台划掉）再打开，再试一次。");
+    return;
+  }
   const wav = toWav(to16k(all, rate), 16000);
   const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
   const u8 = new Uint8Array(wav); let bin = "";
