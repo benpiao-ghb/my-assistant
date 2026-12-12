@@ -174,6 +174,9 @@
   body.recording #input { background: var(--cream); }
   .voice-msg { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
   .bubble .sub { display: block; font-size: 13px; opacity: .8; margin-top: 4px; }
+  #updBanner { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 50;
+    background: #3A2618; color: #fff; border: 0; border-radius: 999px; padding: 10px 18px; font-size: 15px; display: none; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  #updBanner.on { display: block; }
   .bubble .tag { display: block; font-size: 12px; color: var(--muted); margin-top: 6px; }
   body.in-call #input { background: var(--cream); }
   #mug.listening .body { animation: lean 2.4s ease-in-out infinite; }
@@ -199,6 +202,7 @@
 </style>
 </head>
 <body>
+<button id="updBanner" onclick="reloadLatest()">🔄 晓岚有新版本，点这里更新</button>
 <header>
   <button id="gearBtn" aria-label="菜单" title="菜单">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#3A2618" d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.3 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4-2.1-1.6ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg>
@@ -209,6 +213,7 @@
     <button id="navBrief" role="menuitem">📰 今日早报</button>
     <button id="navMem" role="menuitem">📒 记事本</button>
     <button id="copyDiag" role="menuitem">📋 复制上次通话诊断</button>
+    <button id="updBtn" role="menuitem">🔄 更新到最新版</button>
     <button id="navSet" role="menuitem">⚙️ 设置和声音</button>
   </div>
   <div class="waves" aria-hidden="true"><i class="l"></i><i class="r"></i><i class="l"></i><i class="r"></i></div>
@@ -330,6 +335,8 @@
 const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
+// 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
+const APP_VERSION = "2026-12-12a";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -835,6 +842,28 @@ function closeMenu() { $("#menu").classList.remove("on"); $("#gearBtn").classLis
 $("#gearBtn").onclick = (e) => { e.stopPropagation(); $("#menu").classList.toggle("on"); $("#gearBtn").classList.toggle("on"); };
 document.addEventListener("click", (e) => { if (!e.target.closest("#menu")) closeMenu(); });
 $("#navMem").onclick = () => show("memView");
+// ---------- 更新：不用从后台划掉，菜单里点一下就行；有新版本时底部也会弹一个提示 ----------
+function reloadLatest() { location.replace(location.pathname + "?v=" + Date.now()); }
+async function latestVersion() {
+  const r = await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" });
+  const m = /const APP_VERSION = "([^"]+)"/.exec(await r.text());
+  return m ? m[1] : null;
+}
+async function checkUpdate() {
+  if (live.on || call.on || rec.on) return; // 通话、录音时不打扰
+  try { const v = await latestVersion(); if (v && v !== APP_VERSION) $("#updBanner").classList.add("on"); } catch {}
+}
+$("#updBtn").onclick = async () => {
+  closeMenu();
+  try {
+    const v = await latestVersion();
+    if (v && v !== APP_VERSION) { bubble("assistant", "有新版本，这就更新…"); setTimeout(reloadLatest, 500); }
+    else bubble("assistant", `已经是最新版了（${APP_VERSION}）。后台的改动不用更新，自动就生效。`);
+  } catch { reloadLatest(); }
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
+setTimeout(checkUpdate, 3000);
+
 $("#copyDiag").onclick = async () => {
   closeMenu();
   const t = localStorage.getItem("lastDiag");
