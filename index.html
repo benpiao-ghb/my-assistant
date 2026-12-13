@@ -344,6 +344,9 @@
       <button class="btn ghost small" id="tryVoice" type="button">试听</button>
     </div>
     <p class="note">打 📞 电话时用这里选的 Gemini 声音，不限次数（选“手机自带”时用 Puck）。打字聊天时要不要朗读，在右上角齿轮菜单里开关：Gemini 声音每天 10 次，用完自动换成手机自带的声音。</p>
+    <label>位置</label>
+    <div class="row" style="margin-top:0"><button class="btn ghost small" id="locBtn" type="button">📍 允许晓岚用我的位置：关</button></div>
+    <p class="note" id="locNote">打开后，每次发消息或打电话会带上手机当下的位置，晓岚只在这一次回复里用（找附近的店、问路），不存进数据库，也不记进记忆。</p>
     <label>额度用量</label>
     <div class="row" style="margin-top:0"><button class="btn ghost small" id="setUse" type="button">📊 看看各模型和搜索用了多少</button></div>
     <label>联网搜索</label>
@@ -370,7 +373,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-13a";
+const APP_VERSION = "2026-12-13b";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -743,7 +746,7 @@ function sendAudio(i16) {
 async function connectLive() {
   const t = await api("/api/live-token", {
     method: "POST",
-    body: JSON.stringify({ voice: liveVoice(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, intent: live.greeted ? null : live.intent, noSearch: liveNoSearch() }),
+    body: JSON.stringify({ voice: liveVoice(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, intent: live.greeted ? null : live.intent, noSearch: liveNoSearch(), ...((await getPos(3000)) ? { location: lastPos } : {}) }),
   });
   if (!live.on) return;
   const setup = t.setup;
@@ -1164,6 +1167,34 @@ $("#composer").addEventListener("submit", (ev) => {
   const img = photo; clearPhoto(); updateSendMode();
   sendMessage(text, speakOn, img);
 });
+// ---------- 位置：打开开关后，每次发消息带上当下的位置（后台只用不存） ----------
+const locOn = () => localStorage.getItem("locOn") === "1";
+let lastPos = null;
+function getPos(timeout = 4000) {
+  if (!locOn() || !navigator.geolocation) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const done = (v) => { clearTimeout(t); resolve(v); };
+    const t = setTimeout(() => resolve(lastPos), timeout); // 等不及就用上次的
+    navigator.geolocation.getCurrentPosition(
+      (p) => { lastPos = { lat: +p.coords.latitude.toFixed(5), lon: +p.coords.longitude.toFixed(5), acc: Math.round(p.coords.accuracy) }; done(lastPos); },
+      () => done(lastPos),
+      { enableHighAccuracy: false, maximumAge: 60000, timeout }
+    );
+  });
+}
+function showLoc() { $("#locBtn").textContent = "📍 允许晓岚用我的位置：" + (locOn() ? "开" : "关"); }
+$("#locBtn").onclick = () => {
+  if (locOn()) { localStorage.removeItem("locOn"); lastPos = null; showLoc(); $("#locNote").textContent = "已关闭，晓岚不会再拿到你的位置。"; return; }
+  if (!navigator.geolocation) { $("#locNote").textContent = "这个浏览器拿不到位置。"; return; }
+  $("#locNote").textContent = "正在问手机要位置，弹窗请点“允许”…";
+  navigator.geolocation.getCurrentPosition(
+    (p) => { localStorage.setItem("locOn", "1"); showLoc(); $("#locNote").textContent = `已打开，定位精度约 ${Math.round(p.coords.accuracy)} 米。只用不存。`; },
+    (e) => { $("#locNote").textContent = e.code === 1 ? "手机拒绝了位置权限：到 iPhone 设置 → 隐私与安全性 → 定位服务 → Safari 网站，改成“使用 App 期间”，再点一次。" : "这次没拿到位置（" + e.message + "），再点一次试试。"; },
+    { enableHighAccuracy: false, timeout: 10000 }
+  );
+};
+showLoc();
+
 async function sendMessage(text, withVoice, img, voice) {
   const mine = voice ? voiceBubble(voice) : bubble("user", text, img && img.url);
   const wait = bubble("assistant typing", "…");
@@ -1171,12 +1202,14 @@ async function sendMessage(text, withVoice, img, voice) {
   setThinking(true); setCallStatus("想一想…");
   const sentAt = performance.now();
   try {
+    const location = await getPos();
     const { reply, mood, transcript, searched, engines, ms, transcribeMs, model, searchNote, bugId, snap } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(img ? { image: { mimeType: "image/jpeg", data: img.data } } : {}),
         ...(voice ? { audio: { mimeType: "audio/wav", data: voice.data } } : {}),
+        ...(location ? { location } : {}),
       }),
     });
     wait.remove();
