@@ -370,7 +370,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-12j";
+const APP_VERSION = "2026-12-13a";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -557,7 +557,8 @@ function listen() {
 const live = { on: false, ws: null, ctx: null, stream: null, node: null, handle: null, ready: false, everReady: false,
   greeted: false, retries: 0, reconnecting: false, playHead: 0, sources: new Set(), userText: "", botText: "" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const liveNoSearch = () => localStorage.getItem("liveNoSearch") === new Date().toDateString();
+// 打电话带搜索超额度时，去掉搜索重连，并记住 7 天（免得每次开头都白白断一次）
+const liveNoSearch = () => Date.now() - Number(localStorage.getItem("liveNoSearchAt") || 0) < 7 * 86400000;
 const liveVoice = () => (voiceName() === "device" ? "Puck" : voiceName());
 
 // 麦克风接到采样节点上：通话和语音消息共用。优先用 AudioWorklet；iPhone 上偶尔注册失败，就退回老办法 ScriptProcessor。
@@ -766,10 +767,12 @@ async function connectLive() {
     console.log("live closed", ev.code, ev.reason);
     // 第一次连不上，可能是这个模型不支持搜索：去掉搜索再试一次（当天记住）
     if (!live.everReady && !liveNoSearch()) {
-      localStorage.setItem("liveNoSearch", new Date().toDateString());
+      localStorage.setItem("liveNoSearchAt", String(Date.now()));
       connectLive().catch(() => { endLive(true); bubble("error", "实时通话没接通，先改用普通通话。"); startCall(); });
       return;
     }
+    // Google 那边把这通会话丢了（过载后常见）：别再拿旧的续接凭证去续，开一个新会话
+    if (ev.code === 1008 || /session not found|expired/i.test(String(ev.reason || ""))) live.handle = null;
     if (!live.everReady || ++live.retries > 3) {
       endLive(true);
       bubble("error", "实时通话断了（" + ev.code + (ev.reason ? " " + ev.reason : "") + "），先改用普通通话。");
@@ -1483,14 +1486,14 @@ $("#voiceSel").onchange = () => localStorage.setItem("voice", $("#voiceSel").val
 $("#searchTest").onclick = async () => {
   const box = $("#searchResult");
   const liveOff = liveNoSearch();
-  localStorage.removeItem("liveNoSearch"); // 顺便把“今天打电话先不搜”的标记清掉
+  localStorage.removeItem("liveNoSearchAt"); // 顺便把“打电话先不搜”的标记清掉
   box.textContent = "测试中，大概 10 秒…";
   try {
     const { results } = await api("/api/search-test", { method: "POST" });
     box.textContent = results.map((r) => r.ok
       ? `✓ ${r.model}：能搜\n   ${r.answer}`
       : `✗ ${r.model}：${r.error}`).join("\n\n") +
-      `\n\n打电话的搜索：${liveOff ? "今天之前被自动关掉了（模型可能不支持），已重新打开，下一通电话会再试" : "开着"}`;
+      `\n\n打电话的搜索：${liveOff ? "之前因为超额度被自动关掉了，已重新打开，下一通电话会再试" : "开着"}`;
   } catch (e) { box.textContent = "测试失败：" + e.message; }
 };
 $("#tryVoice").onclick = () => {
