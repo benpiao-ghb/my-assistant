@@ -28,11 +28,13 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     padding: max(10px, env(safe-area-inset-top)) 12px 10px; border-bottom: 2px solid var(--ink);
     background: radial-gradient(ellipse at 50% 42%, #FFFDF3 0%, var(--cream) 62%, #F7E9BE 100%); overflow: hidden; }
-  body.sub header { height: auto; min-height: 0; flex-direction: row; justify-content: flex-start; padding-bottom: 6px; }
-  body.sub #mug { height: 64px; }
-  body.sub .stage-floor, body.sub .waves { display: none; }
-  body.sub .who { flex-direction: row; gap: 10px; }
-  body.sub .who > div { text-align: left; }
+  /* 杯子缩成一条（和设置页一样高），把屏幕让给聊天。body.compact 一直开着，要回到大杯子把它去掉 */
+  body.sub header, body.compact header { height: auto; min-height: 0; flex-direction: row; justify-content: flex-start; padding-bottom: 6px; }
+  body.sub #mug, body.compact #mug { height: 64px; }
+  body.sub .stage-floor, body.sub .waves, body.compact .stage-floor, body.compact .waves { display: none; }
+  body.sub .who, body.compact .who { flex-direction: row; gap: 10px; }
+  body.sub .who > div, body.compact .who > div { text-align: left; }
+  body.compact #newsBtn { left: auto; right: 52px; top: max(10px, env(safe-area-inset-top)); }
   .who { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; position: relative; }
   .who > div { text-align: center; }
   #mug { height: calc(46dvh - 110px); min-height: 140px; max-height: 340px; width: auto; flex: none; overflow: visible; position: relative; z-index: 1; }
@@ -86,12 +88,16 @@
   #photoBtn { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 2px solid var(--ink);
     background: #fff; font-size: 19px; display: grid; place-items: center; }
   body.in-call #photoBtn { display: none; }
-  #photoPreview { display: none; position: relative; align-self: flex-start; margin: 10px 12px 0; }
-  #photoPreview.on { display: block; }
-  #photoPreview img { height: 72px; border-radius: 10px; border: 2px solid var(--ink); }
-  #photoPreview img { display: block; }
+  #photoPreview { display: none; gap: 14px; overflow-x: auto; padding: 10px 14px 2px 12px; flex: none; }
+  #photoPreview.on { display: flex; }
+  #photoPreview .ph { position: relative; flex: none; margin-top: 6px; }
+  #photoPreview img { display: block; height: 72px; border-radius: 10px; border: 2px solid var(--ink); }
   #photoPreview button { position: absolute; top: -8px; right: -10px; width: 24px; height: 24px; border-radius: 50%;
     border: 0; background: var(--ink); color: #fff; font-size: 13px; line-height: 24px; padding: 0; }
+  #photoPreview .ph.more { display: grid; place-items: center; width: 72px; height: 72px; border: 2px dashed var(--line);
+    border-radius: 10px; color: var(--muted); font-size: 26px; background: transparent; position: static; }
+  .bubble .imgs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+  .bubble .imgs img { width: 96px; height: 96px; object-fit: cover; max-width: none; margin: 0; }
   .bubble a { color: #1F4E8C; word-break: break-all; }
   .bubble img { display: block; max-width: 200px; max-height: 240px; border-radius: 10px; margin-bottom: 4px; }
   #menu button { display: flex; width: 100%; gap: 10px; align-items: center; background: none; border: 0;
@@ -211,7 +217,7 @@
   #status { margin-top: 12px; }
 </style>
 </head>
-<body>
+<body class="compact">
 <button id="updBanner" onclick="reloadLatest()">🔄 晓岚有新版本，点这里更新</button>
 <header>
   <button id="gearBtn" aria-label="菜单" title="菜单">
@@ -219,6 +225,7 @@
   </button>
   <button id="newsBtn" aria-label="今日早报">📰 早报</button>
   <div id="menu" role="menu">
+    <button id="voiceReplyBtn" role="menuitem">🎙️ 发语音时念出回答：开</button>
     <button id="speakBtn" role="menuitem">🔇 打字时朗读：关</button>
     <button id="navBrief" role="menuitem">📰 今日早报</button>
     <button id="navMem" role="menuitem">📒 记事本</button>
@@ -355,11 +362,11 @@
   </section>
 </main>
 
-<div id="photoPreview"><img id="photoImg" alt="要发的图片"><button type="button" id="photoX" aria-label="不发这张">✕</button></div>
+<div id="photoPreview"></div>
 <form id="composer">
   <button id="callBtn" type="button" aria-label="语音通话" title="语音通话">📞</button>
   <button id="photoBtn" type="button" aria-label="发图片" title="发图片">📷</button>
-  <input id="photoInput" type="file" accept="image/*" hidden>
+  <input id="photoInput" type="file" accept="image/*" multiple hidden>
   <button id="recCancel" type="button" aria-label="不发了">✕</button>
   <textarea id="input" rows="1" placeholder="随便说点什么…"></textarea>
   <button id="micBtn" type="button" aria-label="发语音" title="发语音">🎤</button>
@@ -373,7 +380,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-13c";
+const APP_VERSION = "2026-12-14a";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -431,6 +438,14 @@ function renderSpeakBtn() { $("#speakBtn").textContent = speakOn ? "🔊 打字�
 renderSpeakBtn();
 $("#speakBtn").onclick = () => {
   speakOn = !speakOn; localStorage.setItem("speak", speakOn ? "1" : "0"); renderSpeakBtn();
+  unlockAudio(); stopVoice(); closeMenu();
+};
+// 发语音消息时把回答念出来（默认开）：语音问就语音答，打字问就只出文字
+let voiceReplyOn = localStorage.getItem("voiceReply") !== "0";
+function renderVoiceReplyBtn() { $("#voiceReplyBtn").textContent = voiceReplyOn ? "🎙️ 发语音时念出回答：开" : "🎙️ 发语音时念出回答：关"; }
+renderVoiceReplyBtn();
+$("#voiceReplyBtn").onclick = () => {
+  voiceReplyOn = !voiceReplyOn; localStorage.setItem("voiceReply", voiceReplyOn ? "1" : "0"); renderVoiceReplyBtn();
   unlockAudio(); stopVoice(); closeMenu();
 };
 
@@ -505,7 +520,7 @@ function deviceSpeak(text) {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const call = { on: false, rec: null, text: "", busy: false };
 $("#callBtn").onclick = () => {
-  if (photo) clearPhoto();
+  if (photos.length) clearPhoto();
   if (live.on) return endLive();
   if (call.on) return endCall();
   startLive();
@@ -1138,10 +1153,16 @@ function appendLinked(el, text) {
   }
   if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
 }
-function bubble(role, text, imgUrl) {
+function bubble(role, text, imgUrls) {
   const d = document.createElement("div");
   d.className = "bubble " + role;
-  if (imgUrl) { const im = document.createElement("img"); im.src = imgUrl; im.alt = "图片"; d.appendChild(im); }
+  const urls = imgUrls ? [].concat(imgUrls) : [];
+  if (urls.length === 1) { const im = document.createElement("img"); im.src = urls[0]; im.alt = "图片"; d.appendChild(im); }
+  else if (urls.length > 1) {
+    const box = document.createElement("div"); box.className = "imgs";
+    for (const u of urls) { const im = document.createElement("img"); im.src = u; im.alt = "图片"; box.appendChild(im); }
+    d.appendChild(box);
+  }
   if (text) appendLinked(d, text);
   chat.querySelector(".empty")?.remove();
   chat.appendChild(d);
@@ -1162,11 +1183,11 @@ $("#composer").addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (call.on) return;
   const text = $("#input").value.trim();
-  if (!text && !photo) return;
+  if (!text && !photos.length) return;
   $("#input").value = ""; autosize();
   if (speakOn) unlockAudio(); // 在点击里唤醒声音，iPhone 才肯播放
-  const img = photo; clearPhoto(); updateSendMode();
-  sendMessage(text, speakOn, img);
+  const imgs = photos.slice(); photos = []; clearPhoto(true); updateSendMode();
+  sendMessage(text, speakOn, imgs);
 });
 // ---------- 位置：打开开关后，每次发消息带上当下的位置（后台只用不存） ----------
 const locOn = () => localStorage.getItem("locOn") === "1";
@@ -1196,8 +1217,9 @@ $("#locBtn").onclick = () => {
 };
 showLoc();
 
-async function sendMessage(text, withVoice, img, voice) {
-  const mine = voice ? voiceBubble(voice) : bubble("user", text, img && img.url);
+async function sendMessage(text, withVoice, imgs, voice) {
+  imgs = imgs || [];
+  const mine = voice ? voiceBubble(voice) : bubble("user", text, imgs.map((i) => i.url));
   const wait = bubble("assistant typing", "…");
   $("#sendBtn").disabled = true;
   setThinking(true); setCallStatus("想一想…");
@@ -1208,7 +1230,7 @@ async function sendMessage(text, withVoice, img, voice) {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        ...(img ? { image: { mimeType: "image/jpeg", data: img.data } } : {}),
+        ...(imgs.length ? { images: imgs.map((i) => ({ mimeType: "image/jpeg", data: i.data })) } : {}),
         ...(voice ? { audio: { mimeType: "audio/wav", data: voice.data } } : {}),
         ...(location ? { location } : {}),
       }),
@@ -1239,7 +1261,7 @@ async function sendMessage(text, withVoice, img, voice) {
 const input = $("#input");
 function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; }
 input.addEventListener("input", () => { autosize(); updateSendMode(); });
-function updateSendMode() { document.body.classList.toggle("has-text", !!input.value.trim() || !!photo); }
+function updateSendMode() { document.body.classList.toggle("has-text", !!input.value.trim() || photos.length > 0); }
 input.addEventListener("keydown", (e) => {
   // 电脑上：回车发送，Shift+回车换行。手机上回车照常换行。
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) {
@@ -1275,7 +1297,7 @@ async function startRecording() {
   };
   let ctx, stream;
   try {
-    if (speakOn) unlockAudio();
+    if (speakOn || voiceReplyOn) unlockAudio();
     stopVoice();
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     rec.ctx = ctx;
@@ -1323,7 +1345,7 @@ function stopRecording(send) {
   const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
   const u8 = new Uint8Array(wav); let bin = "";
   for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-  sendMessage("", speakOn, null, { data: btoa(bin), url, dur: Math.round(dur) });
+  sendMessage("", speakOn || voiceReplyOn, null, { data: btoa(bin), url, dur: Math.round(dur) });
 }
 function toWav(i16, rate) {
   const buf = new ArrayBuffer(44 + i16.length * 2), v = new DataView(buf);
@@ -1350,34 +1372,55 @@ function voiceBubble(voice) {
 }
 
 // ---------- 发图片：手机上会让你选拍照或相册；先在手机上压缩，省流量 ----------
-let photo = null; // { url, data }
-function clearPhoto() {
-  if (photo) URL.revokeObjectURL(photo.url);
-  photo = null; $("#photoPreview").classList.remove("on"); $("#photoInput").value = "";
+const MAX_PHOTOS = 10;
+let photos = []; // [{ url, data }]，一次可以发好几张
+function renderPhotos() {
+  const box = $("#photoPreview"); box.innerHTML = "";
+  photos.forEach((p, i) => {
+    const d = document.createElement("div"); d.className = "ph";
+    const im = document.createElement("img"); im.src = p.url; im.alt = "要发的图片";
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "✕"; x.setAttribute("aria-label", "不发这张");
+    x.onclick = () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); photos.length ? renderPhotos() : clearPhoto(); };
+    d.append(im, x); box.appendChild(d);
+  });
+  if (photos.length && photos.length < MAX_PHOTOS) {
+    const more = document.createElement("button"); more.type = "button"; more.className = "ph more"; more.textContent = "＋";
+    more.setAttribute("aria-label", "再加图片"); more.onclick = () => $("#photoInput").click(); box.appendChild(more);
+  }
+  box.classList.toggle("on", photos.length > 0);
+  updateSendMode();
+}
+// keepUrls：图片已经发出去（聊天气泡还在用这些图片地址），只清掉预览
+function clearPhoto(keepUrls) {
+  if (keepUrls !== true) photos.forEach((p) => URL.revokeObjectURL(p.url));
+  photos = []; $("#photoPreview").innerHTML = ""; $("#photoPreview").classList.remove("on"); $("#photoInput").value = "";
   if (!call.on && !live.on) $("#input").placeholder = "随便说点什么…";
   updateSendMode();
 }
+async function shrinkPhoto(f) {
+  const url = URL.createObjectURL(f);
+  const im = new Image();
+  await new Promise((ok, bad) => { im.onload = ok; im.onerror = bad; im.src = url; });
+  const scale = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(im.naturalWidth * scale); c.height = Math.round(im.naturalHeight * scale);
+  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  return { url, data: c.toDataURL("image/jpeg", 0.82).split(",")[1] };
+}
 $("#photoBtn").onclick = () => $("#photoInput").click();
-$("#photoX").onclick = clearPhoto;
 $("#photoInput").onchange = async () => {
-  const f = $("#photoInput").files[0];
-  if (!f) return;
-  try {
-    const url = URL.createObjectURL(f);
-    const im = new Image();
-    await new Promise((ok, bad) => { im.onload = ok; im.onerror = bad; im.src = url; });
-    const scale = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight));
-    const c = document.createElement("canvas");
-    c.width = Math.round(im.naturalWidth * scale); c.height = Math.round(im.naturalHeight * scale);
-    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-    const data = c.toDataURL("image/jpeg", 0.82).split(",")[1];
-    if (photo) URL.revokeObjectURL(photo.url);
-    photo = { url, data };
-    $("#photoImg").src = url; $("#photoPreview").classList.add("on"); updateSendMode();
-    $("#input").placeholder = "想问什么？（可以不写）"; $("#input").focus();
-  } catch (e) {
-    bubble("error", "这张图片打不开，换一张试试");
+  const files = [...$("#photoInput").files];
+  $("#photoInput").value = "";
+  if (!files.length) return;
+  const room = MAX_PHOTOS - photos.length;
+  if (files.length > room) bubble("error", `一次最多发 ${MAX_PHOTOS} 张，多出来的 ${files.length - room} 张没加上`);
+  let bad = 0;
+  for (const f of files.slice(0, Math.max(0, room))) {
+    try { photos.push(await shrinkPhoto(f)); } catch { bad++; }
   }
+  if (bad) bubble("error", `有 ${bad} 张图片打不开，换一张试试`);
+  renderPhotos();
+  if (photos.length) { $("#input").placeholder = "想问什么？（可以不写）"; $("#input").focus(); }
 };
 
 // ---------- 新闻早班车 ----------
