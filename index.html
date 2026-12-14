@@ -373,7 +373,7 @@ const $ = (s) => document.querySelector(s);
 const KIND = { profile: "档案：性格、作息、偏好", fact: "近况和事实", followup: "待跟进" };
 const MOOD_TEXT = { calm: "在呢", zig: "跟你一起气", q: "嗯？说说看", heart: "抱抱你", happy: "替你高兴" };
 // 网页版本号：每次部署改一下。打开晓岚或切回来时，会去看网上是不是有更新的版本
-const APP_VERSION = "2026-12-13b";
+const APP_VERSION = "2026-12-13c";
 const DEFAULT_API_URL = "https://my-assistant.benpiao.workers.dev";
 const cfg = {
   // 默认就是 Ben 的后台地址；设置里改了就用改过的
@@ -1101,13 +1101,14 @@ async function loadUsage() {
     for (const x of rep.items) {
       const d = el("div", "use-item");
       const head = el("div", "use-head");
-      head.append(el("b", "", x.label), el("span", "", x.limit ? `${x.used} / ${x.limit}` : `${x.used} 次`));
+      const money = x.unit === "usd";
+      head.append(el("b", "", x.label), el("span", "", money ? `$${x.used.toFixed(2)} / $${x.limit}` : x.limit ? `${x.used} / ${x.limit}` : `${x.used} 次`));
       d.appendChild(head);
       if (x.limit) {
         const pct = Math.min(100, Math.round((x.used / x.limit) * 100));
         const bar = el("div", "use-bar"); const fill = el("i", pct >= 90 ? "full" : pct >= 70 ? "warn" : "");
         fill.style.width = Math.max(pct, x.used ? 2 : 0) + "%"; bar.appendChild(fill); d.appendChild(bar);
-        d.appendChild(el("div", "use-sub", `${PER[x.period]}用了 ${pct}%，还剩 ${Math.max(0, x.limit - x.used)} · ${x.name.replace("search:", "")} · ${x.source}`));
+        d.appendChild(el("div", "use-sub", money ? `${PER[x.period]}用了 ${pct}%，还剩 $${Math.max(0, x.limit - x.used).toFixed(2)} · 用完自动换回免费的 Gemini` : `${PER[x.period]}用了 ${pct}%，还剩 ${Math.max(0, x.limit - x.used)} · ${x.name.replace("search:", "")} · ${x.source}`));
       } else {
         d.appendChild(el("div", "use-sub", `${PER[x.period]} · 不限次数 · ${x.name}`));
       }
@@ -1203,7 +1204,7 @@ async function sendMessage(text, withVoice, img, voice) {
   const sentAt = performance.now();
   try {
     const location = await getPos();
-    const { reply, mood, transcript, searched, engines, ms, transcribeMs, model, searchNote, bugId, snap } = await api("/api/chat", {
+    const { reply, mood, transcript, searched, engines, ms, transcribeMs, claudeNote, costUsd, model, searchNote, bugId, snap } = await api("/api/chat", {
       method: "POST",
       body: JSON.stringify({
         message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1219,7 +1220,7 @@ async function sendMessage(text, withVoice, img, voice) {
     // 小字标出用了多久：总共几秒（含上传），其中模型想了几秒
     const total = ((performance.now() - sentAt) / 1000).toFixed(1);
     const tag = document.createElement("span"); tag.className = "tag";
-    tag.textContent = (searched ? `🔎 ${(engines || []).join("+") || "已上网"} 查过 · ` : searchNote ? `⚠️ ${searchNote} · ` : "没上网 · ") + `⏱ ${total} 秒` + (transcribeMs ? `（转写 ${(transcribeMs / 1000).toFixed(1)} 秒）` : "") + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "");
+    tag.textContent = (searched ? `🔎 ${(engines || []).join("+") || "已上网"} 查过 · ` : searchNote ? `⚠️ ${searchNote} · ` : "没上网 · ") + `⏱ ${total} 秒` + (transcribeMs ? `（转写 ${(transcribeMs / 1000).toFixed(1)} 秒）` : "") + (ms ? `（模型 ${(ms / 1000).toFixed(1)} 秒）` : "") + (model ? ` · ${model}` : "") + (costUsd ? ` · $${costUsd.toFixed(4)}` : "") + (claudeNote ? ` · ⚠️ ${claudeNote}` : "");
     b.appendChild(tag);
     if (snap) setTimeout(snapChat, 300); // 你让它“截个图”
     if (bugId) {
